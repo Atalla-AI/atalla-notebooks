@@ -107,7 +107,7 @@ def _(Path, mo, run_button, run_command, sys, tempfile):
     mo.stop(not run_button.value, mo.md("Press **Run** to start. Nothing has executed yet."))
     _folder = Path(tempfile.mkdtemp()) / "atalla-cuda"
     _steps = {"clone": run_command("git", "clone", "--quiet", "https://github.com/Atalla-AI/atalla-cuda", str(_folder))}
-    _steps["checkout"] = run_command("git", "-C", str(_folder), "checkout", "--quiet", "f42a89b8fd3f4e85db2185805f81bc6bd40821fd")
+    _steps["checkout"] = run_command("git", "-C", str(_folder), "checkout", "--quiet", "9dc802321d5b00702eeece94946d6df67cc3e11b")
     _steps["build"] = run_command("bash", str(_folder / "scripts/build_sm120.sh"))
     _library = _folder / "build-sm120" / "libatalla_cuda.so"
 

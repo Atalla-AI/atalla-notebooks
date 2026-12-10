@@ -17,5 +17,5 @@ jobs:
         with: {python-version: "3.13"}
       - run: >
           python -m pip install "marimo==0.26.1" "pytest>=9" numpy
-          "atalla-ai @ git+https://github.com/Atalla-AI/atalla@a3c464d857bd0fb48b97122366bf2b026cc28eca"
+          "atalla-ai @ git+https://github.com/Atalla-AI/atalla@16c649dc0719c4b35e2e1abad8d844fdfd304b6c"
       - run: python -m pytest -q tests

@@ -98,7 +98,7 @@ def _(mo, platform, run_command, sanitize):
 
 @app.cell
 def _(mo):
-    ATALLA_REQUIREMENT = "atalla-ai @ git+https://github.com/Atalla-AI/atalla@a3c464d857bd0fb48b97122366bf2b026cc28eca"
+    ATALLA_REQUIREMENT = "atalla-ai @ git+https://github.com/Atalla-AI/atalla@ca2f42e6a4b8d12efd8030bc15646df032007579"
     install_button = mo.ui.run_button(label="Install Atalla (pinned commit)")
     install_button
     return ATALLA_REQUIREMENT, install_button

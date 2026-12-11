@@ -11,8 +11,8 @@ from marimo._ast import codegen
 from marimo._ast.cell import CellConfig
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_COMMIT = "a3c464d857bd0fb48b97122366bf2b026cc28eca"
-CUDA_COMMIT = "f42a89b8fd3f4e85db2185805f81bc6bd40821fd"
+SDK_COMMIT = "ca2f42e6a4b8d12efd8030bc15646df032007579"
+CUDA_COMMIT = "9dc802321d5b00702eeece94946d6df67cc3e11b"
 
 IMPORTS = '''
 import importlib.metadata

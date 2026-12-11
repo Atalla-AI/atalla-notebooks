@@ -1,36 +1,88 @@
 # atalla-notebooks
 
-Sixteen self-contained [marimo](https://docs.marimo.io/) notebooks for validating
-and using [Atalla](https://github.com/Atalla-AI/atalla). Each probes the session
-it runs in, does nothing until you press a button, and offers a sanitized
-evidence zip.
+Sixteen numbered notebooks for validating and using [Atalla](https://github.com/Atalla-AI/atalla).
+They come in **two formats**; the numbering does not tell you which.
 
-    marimo edit 09-data-profiling-and-quality.py
-
-| # | Notebook | Needs | Verified headlessly on CPU |
+| Range | Format | Source of truth | May be edited? |
 | --- | --- | --- | --- |
-| 00 | environment inventory | – | yes |
-| 01 | dependency preflight | – | format only |
-| 02 | RAPIDS installation validation | GPU | format only |
-| 03 | DuckDB and Hugging Face | – | format only |
-| 04 | Sirius | GPU CC ≥ 7.5, io_uring | format only |
-| 05 | sm_120 compiler preflight | CC 12.0, nvcc | format only |
-| 06 | sm_120 build and smoke | CC 12.0, nvcc, CuPy | format only |
-| 07 | sm_120 correctness | CC 12.0, nvcc, CuPy, pytest | format only |
-| 08 | DuckDB/Polars/cuDF benchmark | cuDF optional | yes (CPU engines) |
-| 09–10 | profiling, dedup and privacy | Atalla | yes |
-| 11 | embedding similarity and cuVS | cuVS optional | yes (NumPy path) |
-| 12–13 | training data, SDK end to end | Atalla | yes |
-| 14–15 | artifact registration, release evidence | – | yes |
+| 00–08 | historical molab validation notebooks, copied **byte for byte** from the 2026-12-12 molab export. 00 and 07 are native `marimo.App` wrappers; 01–06 and 08 are plain scripts. | the files themselves, pinned by SHA-256 in `NOTEBOOK_MANIFEST.json` | **No.** A test fails if a byte changes. |
+| 09–15 | plain Python 3.13: top-level sequential code, optional `# %%` cell markers, no `main`, no marimo, no widgets | `notebook_src/` (shared prelude + one body each), composed by `scripts/build_plain_notebooks.py` | edit `notebook_src/`, rebuild |
 
-**No GPU result exists yet.** Nothing here is evidence of GPU correctness or speed
-until you run it and keep the exported zip.
+Not all sixteen are GUI notebooks and not all are GUI-free. `scripts/build_notebooks.py` (which once rewrote
+everything as marimo apps) is retired.
+
+## What each notebook validated, and what it did not
+
+"Historical" is the status recorded in the molab export; "new" is what the laptop test suite checks.
+Historical statuses are evidence of one session each, not guarantees.
+
+| # | Notebook | Historical status (2026-12-12 molab) | Notes |
+| --- | --- | --- | --- |
+| 00 | environment inventory | RECORDED | |
+| 01 | Python dependency preflight | PASS | |
+| 02 | RAPIDS installation validation | ATTENTION | a later run: `cudaErrorInsufficientDriver` (CUDA 13.5 runtime pulled in by RAPIDS 26.08 vs a 13.2 driver) |
+| 03 | DuckDB and Hugging Face | PASS | |
+| 04 | Sirius | BLOCKED_IO_URING | molab platform limitation; experimental, non-blocking, not bypassed |
+| 05 | sm_120 compiler preflight | PASS | nvcc 13.4 built and ran an sm_120 kernel |
+| 06 | sm_120 build and smoke | SMOKE_PASSED | library sha256 `f7ca0480…`; reports `release_status UNVALIDATED` |
+| 07 | sm_120 correctness | PASS (12 passed, 0 skipped) | tested a *different* library (`7f6af5a9…`) than 06 built; reports `UNVALIDATED` |
+| 08 | DuckDB/Polars/cuDF benchmark | MEASURED | **CPU only**: `cudf` is null and that session had no GPU |
+| 09–15 | rewritten | — | see below |
+
+## Notebooks 09–15 (plain Python)
+
+```
+python3.13 scripts/run_plain_notebooks.py --output-dir atalla-output     # runs 09..15 in order
+python3.13 09-data-profiling-and-quality.py                              # or any one on its own
+```
+
+| # | What it does | Default status |
+| --- | --- | --- |
+| 09 | real `atalla.quality.assess.assess` on synthetic tickets, cross-checked with Polars, DuckDB and pure Python; read-only check | PASS |
+| 10 | exact dedup (NaN, -0.0, null, Unicode) and lexical MinHash near-dup vs independent references; PII candidates (positive, negative, documented limits) | PASS |
+| 11 | NumPy cosine top-k reference; cuVS only with `ATALLA_ENABLE_GPU=1`, in a subprocess, with real search and comparison | CPU_ONLY |
+| 12 | SFT/chat JSONL, leakage-aware split and RAG chunks, with round-trip, determinism and provenance checks (no training) | PASS |
+| 13 | load → profile → dedup → normalize → PII → validate → Parquet/JSONL → manifest → independent re-hash and tamper tests | CPU_ONLY |
+| 14 | Firebase **metadata** registration payload from 13's hand-off; `EMULATOR_VALIDATED` only against a local emulator | PAYLOAD_READY |
+| 15 | consolidates evidence you supply; conservative gates; `GPU_TESTED` only when every GPU gate passed | PASS (self-tests); verdict in the report |
+
+A notebook can be `DEPENDENCY_BLOCKED`, `GPU_UNAVAILABLE`, `FAILED`, … and says so; `PASS` is always scoped
+to the checks listed in its evidence.
+
+### SDK dependency (the notebook-09 failure, fixed)
+
+The earlier notebook 09 skipped installing the SDK and then crashed with `ModuleNotFoundError: atalla`.
+Now every SDK notebook first verifies that the importable `atalla` is the `atalla-ai` distribution with the
+expected API. If not, it writes `DEPENDENCY_BLOCKED` evidence, prints a reproducible command and exits with
+status 2. **Nothing is installed unless you set `ATALLA_ALLOW_INSTALL=1`**, which installs the pinned commit
+(`da38f6dd77a49027ef78b1947887c57e5e31da5a`, override with `ATALLA_SDK_REF=<40-hex>`) with `pip --target` into `<output>/_sdk/`; never the
+system Python.
+
+    python3.13 -m pip install --target ./sdk "atalla-ai @ git+https://github.com/Atalla-AI/atalla@da38f6dd77a49027ef78b1947887c57e5e31da5a"
+    PYTHONPATH=./sdk python3.13 09-data-profiling-and-quality.py
+
+### Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `ATALLA_OUTPUT_DIR` | where `<notebook>/evidence.json`, `<notebook>-evidence.zip` and exports go (default `./atalla-output`) |
+| `ATALLA_ALLOW_INSTALL=1`, `ATALLA_SDK_REF` | opt-in pinned SDK install |
+| `ATALLA_ENGINE=gpu` (13), `ATALLA_ENABLE_GPU=1` (11) | explicit GPU phases, molab only |
+| `ATALLA_HANDOFF_PATH`, `ATALLA_WORKSPACE_ID` (14); `ATALLA_FIREBASE_*` | registration payload and optional loopback emulator |
+| `ATALLA_EVIDENCE_PATHS`, `ATALLA_EXPECTED_SDK_COMMIT`, `ATALLA_EXPECTED_CUDA_COMMIT`, `ATALLA_NATIVE_PROVENANCE` (15) | evidence inputs and identity pins |
+
+Evidence is sanitized (tokens, URLs, UUIDs, e-mails, home paths, IPs removed; dataset files are listed by hash
+only). Full tracebacks stay in `<output>/<notebook>/private/`, which is never zipped.
+
+## Tests
+
+    python3.13 -m pytest -q tests          # needs pytest; SDK-dependent tests skip without atalla-ai
+
+00–08 are checked byte-for-byte; 09–15 are checked statically and executed in fresh interpreters. Nothing
+here runs a GPU operation or installs a package. `marimo check` is not used on 09–15 (wrong format).
 
 ## molab
 
-Follow the [molab restrictions](https://marimo.io/pages/molab/restrictions):
-interactive use only; no remote control, tunnels, services or unattended jobs.
-Upload one notebook, press the buttons yourself, download the evidence.
-
-Edit `scripts/notebook_specs.py`, not the generated files, then regenerate:
-`cd scripts && python3.13 notebook_specs.py`.
+Follow the [molab restrictions](https://marimo.io/pages/molab/restrictions): interactive use only; no remote
+control, tunnels, services or unattended jobs. Paste a notebook, run it yourself, download the evidence.
+Native binaries are tracked in [atalla-cuda](https://github.com/Atalla-AI/atalla-cuda) and are experimental.

@@ -1,0 +1,81 @@
+"""Regenerate NOTEBOOK_MANIFEST.json (hashes are computed, the descriptive fields live below).
+
+    python3.13 scripts/update_manifest.py            # rewrite
+    python3.13 scripts/update_manifest.py --check    # exit 1 when the checked-in file is stale
+
+Notebooks 00-08 are verified against their recorded hashes and are never rewritten.
+"""
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE_ARCHIVE_SHA256 = "aad08abc9113f9dcd054a1f59c845952451e7fd68ea9bc273486d9bbc253cfa0"
+SDK_PIN = json.loads((ROOT / "notebook_src" / "pins.json").read_text())["SDK_PIN"]
+
+LEGACY = {
+    "00-environment-inventory": ("native-marimo-wrapper", "cpu", "RECORDED", "Environment inventory only."),
+    "01-python-dependency-preflight": ("plain-script", "cpu", "PASS", "Mentions marimo in text only."),
+    "02-rapids-installation-validation": ("plain-script", "gpu", "ATTENTION",
+                                          "RAPIDS 26.08 install; a later run hit cudaErrorInsufficientDriver (CUDA runtime newer than the driver)."),
+    "03-duckdb-huggingface-validation": ("plain-script", "cpu", "PASS", ""),
+    "04-sirius-gpu-validation": ("plain-script", "gpu", "BLOCKED_IO_URING",
+                                 "molab platform limitation; experimental and non-blocking. Not bypassed."),
+    "05-native-sm120-compiler-preflight": ("plain-script", "gpu", "PASS", "nvcc 13.4 compiled and ran an sm_120 kernel."),
+    "06-native-sm120-build-and-smoke": ("plain-script", "gpu", "SMOKE_PASSED",
+                                        "Built atalla-cuda 9dc8023; library sha256 f7ca0480... Reports release_status UNVALIDATED."),
+    "07-native-sm120-correctness": ("native-marimo-wrapper", "gpu", "PASS",
+                                    "12 passed, 0 failed, 0 skipped (cpu+gpu interpreters). Tested library sha256 7f6af5a9... differs from 06. "
+                                    "Reports release_status UNVALIDATED (mixed-process library-cache behavior not fixed)."),
+    "08-duckdb-polars-cudf-benchmark": ("plain-script", "cpu", "MEASURED",
+                                        "CPU-only benchmark: cudf is null and the session had no GPU. Not a GPU benchmark pass."),
+}
+PLAIN = {
+    "09-data-profiling-and-quality": ("cpu", "CPU PASS expected", "assess() on synthetic tickets vs Polars/DuckDB"),
+    "10-deduplication-and-privacy": ("cpu", "CPU PASS expected", "exact/near dedup and PII candidates vs references"),
+    "11-embedding-similarity-and-cuvs": ("cpu+optional-gpu", "CPU_ONLY expected; GPU_VALIDATED only from a molab run", "cuVS path never run on a GPU yet"),
+    "12-ai-training-dataset-preparation": ("cpu", "CPU PASS expected", "SFT/chat JSONL, split, RAG chunks"),
+    "13-atalla-sdk-end-to-end": ("cpu+optional-gpu", "CPU_ONLY expected; GPU_VALIDATED only from a molab run with ATALLA_ENGINE=gpu", "cuDF phase never run on a GPU yet"),
+    "14-firebase-artifact-integration": ("cpu", "PAYLOAD_READY (offline); EMULATOR_VALIDATED only with local emulators", ""),
+    "15-release-evidence-export": ("cpu", "PASS (gate self-tests); release verdict in evidence", ""),
+}
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build() -> dict:
+    notebooks = []
+    for name, (fmt, mode, observed, note) in LEGACY.items():
+        file = ROOT / f"{name}.py"
+        notebooks.append({"file": file.name, "sha256": sha(file), "format": fmt, "origin": "molab export 2026-12-12 (immutable copy)",
+                          "immutable": True, "expected_mode": mode, "observed_historical_state": observed,
+                          "notes": note, "new_test_status": "py_compile only (no execution on the laptop)",
+                          "remaining_validation": "re-run in molab if its claim is needed again"})
+    for name, (mode, expectation, note) in PLAIN.items():
+        file = ROOT / f"{name}.py"
+        notebooks.append({"file": file.name, "sha256": sha(file), "format": "plain-python-3.13",
+                          "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py", "immutable": False,
+                          "expected_mode": mode, "expected_status": expectation, "notes": note,
+                          "sdk_pin": SDK_PIN, "remaining_validation":
+                          "GPU path pending a founder-run molab session" if "gpu" in mode else "none beyond CI"})
+    # 09 replaced the failed historical notebook (ModuleNotFoundError: atalla)
+    return {"schema": "atalla.notebook-manifest/1", "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
+            "sdk": {"distribution": "atalla-ai", "repository": "Atalla-AI/atalla", "pin": SDK_PIN},
+            "notebooks": notebooks}
+
+
+def main(argv):
+    text = json.dumps(build(), indent=2) + "\n"
+    target = ROOT / "NOTEBOOK_MANIFEST.json"
+    if "--check" in argv:
+        return 0 if target.exists() and target.read_text() == text else 1
+    target.write_text(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

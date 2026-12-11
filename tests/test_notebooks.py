@@ -1,63 +1,281 @@
-"""Format check, inert-open check, and headless execution of the CPU notebooks."""
+"""Notebook contract tests.
 
-import runpy
+* 00-08: immutable historical copies, checked byte-for-byte against NOTEBOOK_MANIFEST.json.
+* 09-15: plain Python 3.13, checked statically and (when atalla-ai is importable) by running them in
+  fresh interpreters. Nothing here executes a GPU operation or installs a package.
+"""
+
+import ast
+import hashlib
+import importlib.util
+import json
+import os
+import py_compile
+import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
-import marimo as mo
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOKS = sorted(ROOT.glob("[0-9][0-9]-*.py"))
+FILES = sorted(ROOT.glob("[0-9][0-9]-*.py"))
+LEGACY = [p for p in FILES if int(p.name[:2]) <= 8]
+PLAIN = [p for p in FILES if int(p.name[:2]) >= 9]
+MANIFEST = json.loads((ROOT / "NOTEBOOK_MANIFEST.json").read_text())
+HAVE_SDK = importlib.util.find_spec("atalla") is not None
+needs_sdk = pytest.mark.skipif(not HAVE_SDK, reason="atalla-ai is not importable in this interpreter")
 
 
-def test_all_sixteen_present():
-    assert [p.name[:2] for p in NOTEBOOKS] == [f"{i:02}" for i in range(16)]
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.stem)
-def test_native_marimo_format(path):
-    done = subprocess.run([sys.executable, "-m", "marimo", "check", "--strict", str(path)],
+def load_prelude(tmp_path, monkeypatch, **env):
+    monkeypatch.setenv("ATALLA_OUTPUT_DIR", str(tmp_path / "out"))
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    source = (ROOT / "notebook_src" / "prelude.py").read_text().replace("@@SDK_PIN@@", "0" * 40)
+    namespace = {"__name__": "prelude_under_test"}
+    exec(compile(source, "prelude.py", "exec"), namespace)  # definitions only; nothing runs
+    return namespace
+
+
+# --- layout and immutability --------------------------------------------------------------------
+def test_exactly_sixteen_numbered_notebooks():
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(16)]
+
+
+@pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
+def test_legacy_notebook_is_byte_identical_to_the_recorded_snapshot(path):
+    entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
+    assert entry["immutable"] is True
+    assert sha(path) == entry["sha256"], f"{path.name} was modified; 00-08 are immutable copies"
+
+
+def test_manifest_matches_current_plain_notebooks():
+    for path in PLAIN:
+        entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
+        assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
+    assert len(MANIFEST["notebooks"]) == 16
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
+def test_every_notebook_compiles(path, tmp_path):
+    py_compile.compile(str(path), cfile=str(tmp_path / "x.pyc"), doraise=True)
+
+
+def test_legacy_format_discrepancy_is_documented():
+    formats = {n["file"][:2]: n["format"] for n in MANIFEST["notebooks"]}
+    assert formats["00"] == formats["07"] == "native-marimo-wrapper"
+    for key in ("01", "02", "03", "04", "05", "06", "08"):
+        assert formats[key] == "plain-script"
+    for path in LEGACY:
+        has_marimo = "marimo.App" in path.read_text()
+        assert has_marimo == (path.name[:2] in {"00", "07"})
+
+
+# --- plain-Python contract for 09-15 ---------------------------------------------------------------
+@pytest.mark.parametrize("path", PLAIN, ids=lambda p: p.stem)
+def test_plain_notebook_static_invariants(path):
+    text = path.read_text()
+    tree = ast.parse(text)
+    functions = [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    assert "main" not in functions
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            assert not (isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__")
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] + [getattr(node, "module", None) or ""]
+            assert not any(n.split(".")[0] == "marimo" for n in names)
+        if isinstance(node, ast.Call):
+            callee = ast.unparse(node.func)
+            assert callee not in {"input", "os.system", "os.popen", "exec", "eval"}
+            for keyword in node.keywords:
+                assert not (keyword.arg == "shell" and getattr(keyword.value, "value", False) is True)
+    for forbidden in ("marimo.App", "@app.cell", "app.run", "mo.ui", "google.colab"):
+        assert forbidden not in text
+    for number, line in enumerate(text.splitlines(), 1):
+        assert not re.match(r"^\s*[!%]", line), f"{path.name}:{number} looks like a shell escape or magic"
+
+
+@pytest.mark.parametrize("path", PLAIN, ids=lambda p: p.stem)
+def test_plain_notebook_has_no_import_time_install_or_gpu_import(path):
+    text = path.read_text()
+    assert "import cudf" not in text.replace('"import cudf"', "") or path.stem.startswith("11")
+    tree = ast.parse(text)
+    top_level_gpu = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))
+                     and any(a.name.split(".")[0] in {"cudf", "cuvs", "cupy", "rmm"} for a in getattr(n, "names", []))]
+    assert not top_level_gpu
+
+
+def test_checked_in_plain_notebooks_are_current():
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_plain_notebooks.py"), "--check"],
                           capture_output=True, text=True)
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.returncode == 0, done.stdout
 
 
-@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.stem)
-def test_opening_runs_nothing(path, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    app = runpy.run_path(str(path))["app"]
-    _, definitions = app.run()
-    assert "results" not in definitions
+def test_retired_generator_refuses_to_run():
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_notebooks.py")], capture_output=True, text=True)
+    assert done.returncode != 0 and "RETIRED" in done.stderr
 
 
-class Pressed:
-    """Stands in for a clicked run button."""
+# --- prelude unit tests ---------------------------------------------------------------------------------
+def test_sanitizer_removes_secrets_urls_ids_and_paths(tmp_path, monkeypatch):
+    p = load_prelude(tmp_path, monkeypatch)
+    raw = ("token ghp_abcdefghijklmnop1234 and Bearer abcdef123456 fetched https://example.org/a/b?x=1 "
+           "by jane@example.org id 123e4567-e89b-12d3-a456-426614174000 at /home/alice/project/run.py "
+           "from 192.168.1.20 in /media/user/disk/data sk-ABCDEFGHIJKLMNOP")
+    clean = p["sanitize"](raw)
+    for leaked in ("ghp_", "abcdef123456", "example.org", "jane", "123e4567", "alice", "192.168", "/media/user", "sk-ABC"):
+        assert leaked not in clean, (leaked, clean)
+    assert p["sanitize"]({"api_key": "x", "nested": ["/tmp/a"]}) == {"api_key": "<redacted>", "nested": ["<path>"]}
+    assert p["sanitize"]("version 13.4.92 driver 595.71.05 sha " + "a" * 64).count("13.4.92") == 1
+    assert "a" * 64 in p["sanitize"]("sha " + "a" * 64)
 
-    value = True
 
-    def __init__(self, *args, **kwargs):
-        pass
+def test_output_directory_confinement(tmp_path, monkeypatch):
+    p = load_prelude(tmp_path, monkeypatch)
+    assert p["resolve_output_root"]().is_dir()
+    for bad in ("../escape", "/etc/atalla", "/usr/share/x", "/"):
+        monkeypatch.setenv("ATALLA_OUTPUT_DIR", bad)
+        with pytest.raises(SystemExit):
+            p["resolve_output_root"]()
+    monkeypatch.setenv("ATALLA_OUTPUT_DIR", str(tmp_path / "out"))
+    root = p["resolve_output_root"]()
+    with pytest.raises(ValueError):
+        p["safe_join"](root, "..", "outside")
+    (tmp_path / "elsewhere").mkdir()
+    (root / "link").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(ValueError):
+        p["safe_join"](root, "link", "file")
+    with pytest.raises(SystemExit):
+        p["prepare_output"]("link", root)
 
 
-# 01-04 install packages and 05-07 need nvcc, so they are exercised in molab only.
-@pytest.mark.parametrize("name, expected", [
-    ("00-environment-inventory", "RECORDED"),
-    ("08-duckdb-polars-cudf-benchmark", "MEASURED"),
-    ("09-data-profiling-and-quality", "PASS"),
-    ("10-deduplication-and-privacy", "PASS"),
-    ("11-embedding-similarity-and-cuvs", "CPU_ONLY"),
-    ("12-ai-training-dataset-preparation", "PASS"),
-    ("13-atalla-sdk-end-to-end", "PASS"),
-    ("14-firebase-artifact-integration", "NEEDS_MANIFEST"),
-    ("15-release-evidence-export", "GPU_VALIDATION_PENDING"),
-])
-def test_cpu_execution(name, expected, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_evidence_status_rules_and_integrity(tmp_path, monkeypatch):
+    p = load_prelude(tmp_path, monkeypatch)
+    out = tmp_path / "ev"
+    ev = p["Evidence"]("t", "scope", out)
+    assert ev.finalize() == "NOT_RUN"  # no checks is not a pass
+    ev.check("fine", True)
+    ev.check("broken", False, why="because")
+    assert ev.finalize("PASS") == "FAILED"  # one failure beats the success label
+    with pytest.raises(ValueError):
+        ev.finalize(status="GPU_COMPLETE")
+    body = ev.write()
+    assert body["integrity"]["evidence_body_sha256"] == hashlib.sha256(
+        p["canonical_json"]({k: v for k, v in body.items() if k != "integrity"})).hexdigest()
+    with zipfile.ZipFile(out / "t-evidence.zip") as bundle:
+        assert bundle.namelist() == ["evidence.json"]
 
-    # Only "Run" is pressed; the install button stays unpressed.
-    real = mo.ui.run_button
-    monkeypatch.setattr(mo.ui, "run_button",
-                        lambda *a, label="", **k: Pressed() if label == "Run" else real(label=label))
-    _, definitions = runpy.run_path(str(ROOT / f"{name}.py"))["app"].run()
-    assert definitions["results"]["status"] == expected
+
+def test_evidence_errors_keep_traceback_private(tmp_path, monkeypatch):
+    p = load_prelude(tmp_path, monkeypatch)
+    out = tmp_path / "ev"
+    (out / "private").mkdir(parents=True)
+    ev = p["Evidence"]("t", "scope", out)
+    try:
+        raise RuntimeError("failed reading /home/alice/secret.csv with token ghp_abcdefghijklmnop1234")
+    except RuntimeError as error:
+        ev.error("step", error)
+    ev.write()
+    public = (out / "evidence.json").read_text()
+    assert "alice" not in public and "ghp_" not in public and "RuntimeError" in public
+    private = (out / "private" / "t-private.log").read_text()
+    assert "Traceback" in private and "alice" in private  # full detail stays local
+
+
+def test_sdk_identity_reports_a_missing_package(tmp_path, monkeypatch):
+    p = load_prelude(tmp_path, monkeypatch)
+    monkeypatch.setattr(p["importlib"].util, "find_spec", lambda name, *a, **k: None)
+    result = p["sdk_identity"]()
+    assert result["ok"] is False and "not importable" in result["problem"]
+
+
+# --- the original notebook-09 failure must not come back --------------------------------------------------
+def run_notebook(name, tmp_path, extra_env=None, pythonpath=None, timeout=600):
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "CUDA_VISIBLE_DEVICES": "",
+           "ATALLA_OUTPUT_DIR": str(tmp_path / "out"), **(extra_env or {})}
+    if pythonpath is not None:
+        env["PYTHONPATH"] = pythonpath
+    return subprocess.run([sys.executable, str(ROOT / f"{name}.py")], capture_output=True, text=True,
+                          env=env, timeout=timeout, cwd=tmp_path)
+
+
+@pytest.mark.parametrize("name", ["09-data-profiling-and-quality", "10-deduplication-and-privacy",
+                                  "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end"])
+def test_missing_sdk_is_dependency_blocked_with_a_reproducible_command(name, tmp_path):
+    """Simulates the earlier failure: no `atalla` importable. Must not install, must not crash."""
+    blocker = tmp_path / "blocker"
+    (blocker / "atalla").mkdir(parents=True)  # an unrelated, empty namespace named like the SDK
+    (blocker / "atalla" / "__init__.py").write_text("")
+    done = run_notebook(name, tmp_path, pythonpath=str(blocker))
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert "DEPENDENCY_BLOCKED" in done.stdout
+    assert "pip install --target" in done.stdout and "ATALLA_ALLOW_INSTALL=1" in done.stdout
+    evidence = json.loads((tmp_path / "out" / name / "evidence.json").read_text())
+    assert evidence["status"] == "DEPENDENCY_BLOCKED"
+    assert evidence["errors"][0]["type"] == "DependencyBlocked"
+    assert "metadata is missing" in evidence["errors"][0]["message"]  # similarly named, unrelated package
+    assert not (tmp_path / "out" / "_sdk").exists(), "nothing may be installed without ATALLA_ALLOW_INSTALL=1"
+
+
+def test_install_requires_a_full_commit_sha(tmp_path):
+    done = run_notebook("09-data-profiling-and-quality", tmp_path, pythonpath=str(tmp_path / "none"),
+                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": "main"})
+    assert done.returncode == 2 and "40-character commit" in done.stdout
+    assert not (tmp_path / "out" / "_sdk").exists()
+
+
+# --- execution of 09-15 (needs an importable atalla-ai) ---------------------------------------------------
+@needs_sdk
+def test_plain_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
+    expected = {"09-data-profiling-and-quality": {"PASS"}, "10-deduplication-and-privacy": {"PASS"},
+                "11-embedding-similarity-and-cuvs": {"CPU_ONLY"}, "12-ai-training-dataset-preparation": {"PASS"},
+                "13-atalla-sdk-end-to-end": {"CPU_ONLY"}, "14-firebase-artifact-integration": {"PAYLOAD_READY"},
+                "15-release-evidence-export": {"PASS"}}
+    pythonpath = os.pathsep.join(sys.path[1:])
+    for name, allowed in expected.items():
+        done = run_notebook(name, tmp_path, pythonpath=pythonpath)
+        assert done.returncode == 0, f"{name}\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}"
+        evidence = json.loads((tmp_path / "out" / name / "evidence.json").read_text())
+        assert evidence["status"] in allowed, (name, evidence["status"])
+        assert evidence["counts"]["failed"] == 0 and evidence["counts"]["checks"] >= 10
+        assert evidence["gpu"] is False
+        if name[:2] in {"09", "10", "11", "12", "13"}:  # 14 (real hand-off) and 15 never import the SDK
+            assert evidence["sdk"]["verified"] is True and evidence["sdk"]["distribution"] == "atalla-ai"
+        else:
+            assert evidence["sdk"] is None
+        with zipfile.ZipFile(tmp_path / "out" / name / f"{name}-evidence.zip") as bundle:
+            assert "evidence.json" in bundle.namelist()
+            assert not any(n.endswith((".parquet", ".csv")) or n.startswith("sft-") for n in bundle.namelist())
+    release = json.loads((tmp_path / "out" / "15-release-evidence-export" / "evidence.json").read_text())
+    assert release["extra"]["release_statuses"] == ["CPU_ALPHA_READY", "GPU_VALIDATION_INCOMPLETE"]
+    assert release["extra"]["gates"]["cpu_sdk"] is True and release["extra"]["gates"]["gpu_benchmark"] is False
+    published = "".join((tmp_path / "out" / n / "evidence.json").read_text() for n in expected)
+    for leak in (str(tmp_path), "@example.org", "http://", "https://"):
+        assert leak not in published
+
+
+@needs_sdk
+def test_gpu_request_without_a_gpu_never_claims_gpu(tmp_path):
+    pythonpath = os.pathsep.join(sys.path[1:])
+    one = run_notebook("13-atalla-sdk-end-to-end", tmp_path, pythonpath=pythonpath, extra_env={"ATALLA_ENGINE": "gpu"})
+    assert one.returncode == 0, one.stdout[-1000:]
+    data = json.loads((tmp_path / "out" / "13-atalla-sdk-end-to-end" / "evidence.json").read_text())
+    assert data["status"] == "GPU_UNAVAILABLE" and data["gpu"] is False
+    two = run_notebook("11-embedding-similarity-and-cuvs", tmp_path, pythonpath=pythonpath, extra_env={"ATALLA_ENABLE_GPU": "1"})
+    data = json.loads((tmp_path / "out" / "11-embedding-similarity-and-cuvs" / "evidence.json").read_text())
+    assert two.returncode == 0 and data["status"] == "GPU_UNAVAILABLE" and data["gpu"] is False
+
+
+@needs_sdk
+def test_runner_script_executes_and_reports_exit_status(tmp_path):
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "run_plain_notebooks.py"), "--output-dir",
+                           str(tmp_path / "o"), "--only", "09", "10"],
+                          capture_output=True, text=True, env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}, timeout=600)
+    assert done.returncode == 0, done.stdout[-800:] + done.stderr[-800:]
+    summary = json.loads((tmp_path / "o" / "run-summary.json").read_text())
+    assert [s["exit_code"] for s in summary] == [0, 0]

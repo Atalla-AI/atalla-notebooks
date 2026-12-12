@@ -1,8 +1,9 @@
-"""Run the plain-Python notebooks 09-15 in order, each in a fresh interpreter.
+"""Run the Atalla cells of the marimo notebooks 09-15 in order, each in a fresh interpreter.
 
-    python3.13 scripts/run_plain_notebooks.py [--output-dir DIR] [--only 09 10 ...] [--keep-going]
+    python3.13 scripts/run_notebooks.py [--output-dir DIR] [--only 09 10 ...] [--keep-going]
 
-* Each notebook is `python3.13 NN-name.py`; nothing is imported into this process.
+* Each notebook goes through tests/notebook_launcher.py, which runs every cell except the RAPIDS install cell
+  and the marimo UI cells. Nothing is installed and no GPU is touched; marimo itself is not needed.
 * All notebooks share one ATALLA_OUTPUT_DIR (default ./atalla-output) so 14 can read 13's hand-off and
   15 can read 09-14's evidence.
 * Exit status: 0 only if every selected notebook exited 0. 2 means DEPENDENCY_BLOCKED, 1 means FAILED.
@@ -38,7 +39,8 @@ def main() -> int:
     summary, worst = [], 0
     for path in notebooks:
         started = time.monotonic()
-        done = subprocess.run([sys.executable, str(path)], env=env, cwd=ROOT, check=False)
+        done = subprocess.run([sys.executable, str(ROOT / "tests" / "notebook_launcher.py"), os.pathsep.join(sys.path[1:]), str(path)],
+                              env=env, cwd=ROOT, check=False)
         summary.append({"notebook": path.stem, "exit_code": done.returncode,
                         "seconds": round(time.monotonic() - started, 1)})
         worst = max(worst, done.returncode)

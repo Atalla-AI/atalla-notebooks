@@ -1,5 +1,5 @@
 # %% [markdown]
-# # 10 - Deduplication and privacy (CPU, plain Python 3.13)
+# # 10 - Deduplication and privacy (CPU checks, marimo notebook on Python 3.13)
 #
 # * Exact duplicates: the SDK's first-occurrence rule is compared with an independent pure-Python
 #   reference that uses full-value equality (never a hash), including NaN, -0.0, null and Unicode.
@@ -104,19 +104,19 @@ ev.input("tickets.parquet", data_path, rows=len(people))
 pipeline = (Pipeline(engine="cpu", pipeline_id="nb10-exact")
             .load(Dataset.from_parquet(data_path)).remove_duplicates(["x", "s"])
             .export("deduped.parquet"))
-result = ev.guarded("pipeline execute", pipeline.execute, workspace)
-if result:
+run_result = ev.guarded("pipeline execute", pipeline.execute, workspace)
+if run_result:
     kept_tickets = pl.read_parquet(workspace / "deduped.parquet")["ticket"].to_list()
     ref_kept, ref_dropped = reference_first_occurrence(people, ["x", "s"])
     ev.check("pipeline exact dedupe keeps exactly the reference rows, in order", kept_tickets == ref_kept)
-    run_dir = workspace / "runs" / result["run_id"]
+    run_dir = workspace / "runs" / run_result["run_id"]
     rejections = [_json.loads(line) for line in (run_dir / "rejections.jsonl").read_text().splitlines()]
     ev.check("rejection records carry row id, node id and reason",
              all({"row_id", "node_id", "reason"} <= set(r) for r in rejections)
              and {r["reason"] for r in rejections} == {"exact_duplicate"})
     ev.check("kept + rejected row ids partition the input exactly",
              sorted(kept_tickets + [r["row_id"] for r in rejections]) == list(range(len(people))))
-    ev.check("report says which backend ran", result["backends"] == ["polars-cpu"], backends=result["backends"])
+    ev.check("report says which backend ran", run_result["backends"] == ["polars-cpu"], backends=run_result["backends"])
 
 # %% [markdown]
 # ## C. Near duplicates are lexical
@@ -146,12 +146,12 @@ rng = random.Random(77)
 words = [f"w{n}x" for n in range(500)]
 texts = []
 for _ in range(60):
-    base = " ".join(rng.sample(words, 20))
-    texts.append(base)
+    base_text = " ".join(rng.sample(words, 20))
+    texts.append(base_text)
     if rng.random() < 0.4:
-        texts.append(base + " extra")  # one appended word: Jaccard ~0.95
+        texts.append(base_text + " extra")  # one appended word: Jaccard ~0.95
     if rng.random() < 0.2:
-        swapped = base.split()
+        swapped = base_text.split()
         swapped[3] = "changed"
         texts.append(" ".join(swapped))  # one replaced word: Jaccard ~0.67
 texts += [None, "", "   ", "the quick brown fox jumps over the lazy dog today"]
@@ -189,9 +189,9 @@ CASES = [
     ("free-form secret", "the password is hunter2", [], "limitation"),
     ("version looks like ip", "build 10.2.3.4 deployed", ["IPV4"], "known-false-positive"),
 ]
-observed = {name: sorted({k for _, _, k in redaction.find(text)}) for name, text, _, _ in CASES}
-for name, text, expected_kinds, category in CASES:
-    ev.check(f"pii {category}: {name}", observed[name] == expected_kinds, observed=observed[name])
+observed = {case_name: sorted({k for _, _, k in redaction.find(text)}) for case_name, text, _, _ in CASES}
+for case_name, text, expected_kinds, category in CASES:
+    ev.check(f"pii {category}: {case_name}", observed[case_name] == expected_kinds, observed=observed[case_name])
 ev.data["extra"]["pii_case_categories"] = {c: sum(1 for x in CASES if x[3] == c) for c in
                                            ("positive", "negative", "limitation", "known-false-positive")}
 
@@ -251,5 +251,3 @@ ev.limit("PII detection is pattern based; names, addresses, non-Latin identifier
 ev.finalize("PASS")
 ev.write()
 print(ev.summary())
-if ev.data["status"] == "FAILED":
-    raise SystemExit(1)

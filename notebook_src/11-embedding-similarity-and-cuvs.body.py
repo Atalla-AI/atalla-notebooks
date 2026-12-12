@@ -261,5 +261,3 @@ if STATUS == "GPU_UNAVAILABLE":
 ev.finalize(STATUS if not ev.failed_checks() else "FAILED")
 ev.write()
 print(ev.summary())
-if ev.data["status"] == "FAILED":
-    raise SystemExit(1)

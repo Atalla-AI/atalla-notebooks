@@ -1,5 +1,5 @@
 # %% [markdown]
-# # 12 - AI-training dataset preparation (CPU, plain Python 3.13)
+# # 12 - AI-training dataset preparation (CPU checks, marimo notebook on Python 3.13)
 #
 # Prepares *files* for later fine-tuning or retrieval; it does **not** train or evaluate a model.
 # Real SDK pipelines build (a) chat-style SFT JSONL with a leakage-aware train/validation/test split
@@ -136,7 +136,7 @@ third = ev.guarded("sft run C (different seed)", run_sft, "c", 8, SFT_CSV)
 import json as _json
 
 if first:
-    workspace, result = first
+    workspace, run_result = first
     export = workspace / "sft.jsonl"
     raw_text = export.read_text(encoding="utf-8")
     examples = [_json.loads(line) for line in raw_text.splitlines()]
@@ -153,7 +153,7 @@ if first:
     ev.check("all three splits are non-empty", {e["split"] for e in examples} == {"train", "validation", "test"},
              counts={s: sum(e["split"] == s for e in examples) for s in ("train", "validation", "test")})
     rejected_reasons = {}
-    for line in (workspace / "runs" / result["run_id"] / "rejections.jsonl").read_text().splitlines():
+    for line in (workspace / "runs" / run_result["run_id"] / "rejections.jsonl").read_text().splitlines():
         reason = _json.loads(line)["reason"]
         rejected_reasons[reason] = rejected_reasons.get(reason, 0) + 1
     ev.check("rejections match the reference (duplicates and blank/null rows)",
@@ -161,13 +161,13 @@ if first:
              and rejected_reasons.get("blank_instruction_or_response", 0) == expected_blank,
              got=rejected_reasons)
 
-    def key(text):
+    def split_key(text):
         return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text).lower()).strip()
 
     splits_by_text, splits_by_customer = {}, {}
     for e in examples:
         user = next(m["content"] for m in e["messages"] if m["role"] == "user")
-        splits_by_text.setdefault(key(user), set()).add(e["split"])
+        splits_by_text.setdefault(split_key(user), set()).add(e["split"])
         splits_by_customer.setdefault(e["customer_id"], set()).add(e["split"])
     ev.check("no normalized question appears in more than one split (duplicate-group leakage)",
              all(len(s) == 1 for s in splits_by_text.values()))
@@ -175,10 +175,10 @@ if first:
     ev.check("raw e-mail addresses are absent from the export", not re.search(r"[\w.+-]+@example\.org", raw_text))
     ev.check("masked e-mail tokens are present", "[EMAIL]" in raw_text)
     ev.check("pipeline report records pii candidates and states the limitation",
-             result["pii_candidates"].get("EMAIL", 0) >= 1
-             and any("not anonymized" in x for x in result["limitations"]))
+             run_result["pii_candidates"].get("EMAIL", 0) >= 1
+             and any("not anonymized" in x for x in run_result["limitations"]))
 
-    manifest_path = workspace / result["manifest"]
+    manifest_path = workspace / run_result["manifest"]
     manifest = _json.loads(manifest_path.read_text())
     ev.check("provenance: manifest source hash equals the input CSV hash",
              manifest["sources"][0]["sha256"] == sha256_file(SFT_CSV))
@@ -188,15 +188,15 @@ if first:
     ev.check("SDK verify_manifest reports no problems", verify_manifest(manifest_path, workspace) == [])
 
     per_split = {}
-    for name in ("train", "validation", "test"):
-        target = DELIVERABLES / f"sft-{name}.jsonl"
-        lines = [line for line, e in zip(raw_text.splitlines(), examples) if e["split"] == name]
+    for split_name in ("train", "validation", "test"):
+        target = DELIVERABLES / f"sft-{split_name}.jsonl"
+        lines = [line for line, e in zip(raw_text.splitlines(), examples) if e["split"] == split_name]
         target.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
-        per_split[name] = len(lines)
+        per_split[split_name] = len(lines)
         again = [_json.loads(line) for line in target.read_text().splitlines()]
-        ev.check(f"sft-{name}.jsonl round-trips and holds only its split",
-                 len(again) == len(lines) and all(e["split"] == name for e in again))
-        ev.artifact(target, f"sft-{name}", rows=len(lines), ship=False)  # hash only: no dataset values in the evidence ZIP
+        ev.check(f"sft-{split_name}.jsonl round-trips and holds only its split",
+                 len(again) == len(lines) and all(e["split"] == split_name for e in again))
+        ev.artifact(target, f"sft-{split_name}", rows=len(lines), ship=False)  # hash only: no dataset values in the evidence ZIP
     ev.check("per-split files add up to the full export", sum(per_split.values()) == len(examples))
     ev.data["extra"]["sft_examples"] = len(examples)
     ev.data["extra"]["split_counts"] = per_split
@@ -250,9 +250,9 @@ if rag_result:
     ev.check("chunk ids are the documented digest of source, position and text",
              all(cid == hashlib.sha256(f"{s}\0{p}\0{t}".encode()).hexdigest()[:24]
                  for cid, s, p, t in zip(chunks["chunk_id"], chunks["source_id"], chunks["position"], chunks["text"])))
-    for name in ("chunks.parquet", "chunks.jsonl"):
-        shutil.copy(rag_workspace / name, DELIVERABLES / f"rag-{name}")
-        ev.artifact(DELIVERABLES / f"rag-{name}", f"rag-{name.split('.')[1]}", rows=chunks.height, ship=False)
+    for chunk_name in ("chunks.parquet", "chunks.jsonl"):
+        shutil.copy(rag_workspace / chunk_name, DELIVERABLES / f"rag-{chunk_name}")
+        ev.artifact(DELIVERABLES / f"rag-{chunk_name}", f"rag-{chunk_name.split('.')[1]}", rows=chunks.height, ship=False)
     ev.data["extra"]["rag_chunks"] = chunks.height
 
 # %% [markdown]
@@ -265,5 +265,3 @@ ev.limit("Leakage protection covers exact/normalized text, shared customer ids a
 ev.finalize("PASS")
 ev.write()
 print(ev.summary())
-if ev.data["status"] == "FAILED":
-    raise SystemExit(1)

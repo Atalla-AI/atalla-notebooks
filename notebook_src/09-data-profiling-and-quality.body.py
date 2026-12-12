@@ -1,10 +1,10 @@
 # %% [markdown]
-# # 09 - Data profiling and quality (CPU, plain Python 3.13)
+# # 09 - Data profiling and quality (CPU checks, marimo notebook on Python 3.13)
 #
 # Runs the real `atalla.quality.assess.assess` on a deterministic synthetic support-ticket CSV and
 # cross-checks every headline number with independent Polars, DuckDB and pure-Python counts.
 #
-# * Default run: tiny, CPU only, no installs. Set `ATALLA_ALLOW_INSTALL=1` to let the notebook
+# * Default run: tiny, CPU only. Set `ATALLA_ALLOW_INSTALL=1` to let the notebook
 #   install the pinned `atalla-ai` commit into an isolated folder (never into the system Python).
 # * Earlier failure fixed here: the previous notebook 09 ran `from atalla...` after skipping the
 #   install, so it died with `ModuleNotFoundError`. This version verifies the SDK first and reports
@@ -238,7 +238,7 @@ ev.check("missing file raises an AtallaError", raises(assess, WORK / "missing.cs
 (WORK / "notes.txt").write_text("not a dataset")
 ev.check("unsupported file type raises an AtallaError", raises(assess, WORK / "notes.txt"))
 ev.check("unknown label column raises an AtallaError", raises(assess, DATA, "no_such_column"))
-ev.skip("optional cuDF profiling experiment", "intentionally not part of 09; RAPIDS is never installed here")
+ev.skip("optional cuDF profiling experiment", "intentionally not part of 09; the first cell prepares RAPIDS in a separate environment that this CPU profiling does not use")
 
 # %% [markdown]
 # ## Evidence
@@ -256,5 +256,3 @@ ev.limit("Synthetic data only; says nothing about real-data quality or GPU behav
 ev.finalize("PASS")
 ev.write()
 print(ev.summary())
-if ev.data["status"] == "FAILED":
-    raise SystemExit(1)

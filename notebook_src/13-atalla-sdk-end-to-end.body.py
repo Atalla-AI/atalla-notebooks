@@ -78,9 +78,9 @@ def tidy(value):
 
 unique, seen = [], set()
 for r in rows:
-    key = tuple(r.items())
-    if key not in seen:
-        seen.add(key)
+    row_key = tuple(r.items())
+    if row_key not in seen:
+        seen.add(row_key)
         unique.append(r)
 expected_exported = [r["ticket_id"] for r in unique if (tidy(r["customer_message"]) or "") != ""]
 expected_duplicates = len(rows) - len(unique)
@@ -113,8 +113,8 @@ def run_in(label, engine="cpu", fallback=False):
 cpu_run = ev.guarded("cpu pipeline", run_in, "cpu")
 SPEC_HASH = None
 if cpu_run:
-    workspace, result = cpu_run
-    spec_json = json.loads((workspace / result["manifest"]).read_text())["pipeline"]
+    workspace, run_result = cpu_run
+    spec_json = json.loads((workspace / run_result["manifest"]).read_text())["pipeline"]
     SPEC_HASH = sha256_bytes(canonical_json(spec_json))
     ev.check("pipeline spec is versioned", spec_json["schema_version"] == "1.0" and spec_json["pipeline_id"] == "nb13-cpu")
     frame = pl.read_parquet(workspace / "clean.parquet")
@@ -125,14 +125,14 @@ if cpu_run:
     ev.check("row accounting: input = exported + duplicates + invalid",
              len(rows) == frame.height + expected_duplicates + expected_invalid)
     ev.check("report counts match the reference",
-             result["original_rows"] == len(rows) and result["duplicates_removed"] == expected_duplicates
-             and result["rejected_by_reason"].get("exact_duplicate") == expected_duplicates)
+             run_result["original_rows"] == len(rows) and run_result["duplicates_removed"] == expected_duplicates
+             and run_result["rejected_by_reason"].get("exact_duplicate") == expected_duplicates)
     ev.check("e-mail addresses are masked in both outputs",
              not re.search(r"[\w.+-]+@example\.org", " ".join(frame["customer_message"]) + " ".join(lines)))
     ev.check("whitespace is normalized", all(m == tidy(m) for m in frame["customer_message"]))
     ev.check("every step ran on the CPU backend, as requested",
-             {m["backend"] for m in result["history"]} <= {"polars-cpu"}, backends=result["backends"])
-    ev.check("profile step reported the same duplicate count", list(result["profiles"].values())[0]["duplicate_rows"] == expected_duplicates)
+             {m["backend"] for m in run_result["history"]} <= {"polars-cpu"}, backends=run_result["backends"])
+    ev.check("profile step reported the same duplicate count", list(run_result["profiles"].values())[0]["duplicate_rows"] == expected_duplicates)
 
 # %% [markdown]
 # ## Manifest integrity: independent hashes, recorded hashes, tamper detection
@@ -141,9 +141,9 @@ if cpu_run:
 # %%
 RECORDED = {}
 if cpu_run:
-    workspace, result = cpu_run
-    manifest_file = workspace / result["manifest"]
-    RECORDED = {a["path"]: sha256_file(workspace / a["path"]) for a in result["artifacts"]}  # taken outside the manifest
+    workspace, run_result = cpu_run
+    manifest_file = workspace / run_result["manifest"]
+    RECORDED = {a["path"]: sha256_file(workspace / a["path"]) for a in run_result["artifacts"]}  # taken outside the manifest
     ev.check("independent hashes match the manifest and the separately recorded hashes",
              independent_verify(manifest_file, workspace, RECORDED) == [])
     ev.check("SDK verify_manifest agrees", verify_manifest(manifest_file, workspace) == [])
@@ -152,7 +152,7 @@ if cpu_run:
     shutil.copytree(workspace, tamper)
     victim = tamper / "clean.parquet"
     victim.write_bytes(victim.read_bytes() + b"\x00")
-    t_manifest = tamper / result["manifest"]
+    t_manifest = tamper / run_result["manifest"]
     ev.check("tamper 1 (file changed): independent verifier detects it",
              any("mismatch" in p for p in independent_verify(t_manifest, tamper, RECORDED)))
     ev.check("tamper 1 (file changed): SDK verify_manifest detects it", verify_manifest(t_manifest, tamper) != [])
@@ -179,20 +179,20 @@ if cpu_run:
 # %%
 def with_env(**changes):
     saved = {k: os.environ.get(k) for k in changes}
-    for key, value in changes.items():
+    for env_key, value in changes.items():
         if value is None:
-            os.environ.pop(key, None)
+            os.environ.pop(env_key, None)
         else:
-            os.environ[key] = value
+            os.environ[env_key] = value
     return saved
 
 
 def restore_env(saved):
-    for key, value in saved.items():
+    for env_key, value in saved.items():
         if value is None:
-            os.environ.pop(key, None)
+            os.environ.pop(env_key, None)
         else:
-            os.environ[key] = value
+            os.environ[env_key] = value
 
 
 saved = with_env(ATALLA_CPU_ONLY="1")
@@ -227,7 +227,7 @@ if REQUESTED_ENGINE == "gpu":
     gpu_hidden = os.environ.get("CUDA_VISIBLE_DEVICES") in {"", "-1"}
     ev.data["environment"]["gpu"] = ({"available": False, "reason": "CUDA_VISIBLE_DEVICES hides all GPUs; not probed"}
                                      if gpu_hidden else gpu_info())
-    saved = with_env(ATALLA_CPU_ONLY=None)  # an explicit CUDA_VISIBLE_DEVICES="" is still honored by the SDK
+    saved = with_env(ATALLA_CPU_ONLY=None, ATALLA_RAPIDS_PYTHON=rapids_python)  # the first cell's RAPIDS interpreter (None -> unset); an explicit CUDA_VISIBLE_DEVICES="" is still honored by the SDK
     try:
         gpu_run = ev.guarded("gpu pipeline", run_in, "gpu", "gpu", True)
     finally:
@@ -237,10 +237,15 @@ if REQUESTED_ENGINE == "gpu":
         actual = history["dedupe_exact"]["backend"]
         ev.data["extra"]["gpu_phase_backends"] = {op: m["backend"] for op, m in history.items()}
         ev.data["extra"]["gpu_fallback_reason"] = history["dedupe_exact"].get("fallback_reason")
-        if actual == "cudf-gpu":
+        ev.data["extra"]["rapids_bootstrap"] = {"status": rapids_state["status"], "profile": RAPIDS_PROFILE,
+                                                "failure_code": rapids_state.get("failure_code"), "lock": rapids_state.get("lock")}
+        if actual in ("cudf-gpu", "rapids-worker-gpu"):
             same = pl.read_parquet(gpu_run[0] / "clean.parquet").equals(pl.read_parquet(cpu_run[0] / "clean.parquet"))
-            ev.check("GPU dedupe_exact ran on cuDF and its output equals the CPU output", same)
-            ev.set_backend("gpu", "cudf-gpu (dedupe_exact); other steps polars-cpu", gpu=True)
+            ev.check(f"GPU dedupe_exact ran on {actual} and its output equals the CPU output", same)
+            ev.data["extra"]["gpu_worker_evidence"] = history["dedupe_exact"].get("rapids")
+            ev.check("GPU step carries synchronized worker evidence",
+                     actual == "cudf-gpu" or bool((history["dedupe_exact"].get("rapids") or {}).get("synchronized")))
+            ev.set_backend("gpu", f"{actual} (dedupe_exact); other steps polars-cpu", gpu=True)
             STATUS = "GPU_VALIDATED"
         else:
             ev.set_backend("gpu", actual, gpu=False)
@@ -256,24 +261,24 @@ else:
 
 # %%
 if cpu_run:
-    workspace, result = cpu_run
+    workspace, run_result = cpu_run
     export_dir = safe_join(OUT, "export")
     if export_dir.exists():
         shutil.rmtree(export_dir)
     shutil.copytree(workspace, export_dir / "workspace")
     handoff = {
         "schema": "atalla.handoff/1", "notebook": NOTEBOOK, "created_utc": utc_now(),
-        "manifest": result["manifest"], "manifest_sha256": sha256_file(export_dir / "workspace" / result["manifest"]),
+        "manifest": run_result["manifest"], "manifest_sha256": sha256_file(export_dir / "workspace" / run_result["manifest"]),
         "pipeline_spec_sha256": SPEC_HASH, "sdk": {"version": ev.data["sdk"].get("version"), "commit": ev.data["sdk"].get("commit")},
         "artifacts": [{"path": a["path"], "kind": a["kind"], "rows": a["rows"], "bytes": a["bytes"],
-                       "sha256": RECORDED[a["path"]]} for a in result["artifacts"]],
+                       "sha256": RECORDED[a["path"]]} for a in run_result["artifacts"]],
     }
     (export_dir / "handoff.json").write_text(json.dumps(handoff, indent=2, sort_keys=True) + "\n")
     ev.check("exported workspace verifies against the recorded hashes",
-             independent_verify(export_dir / "workspace" / result["manifest"], export_dir / "workspace", RECORDED) == [])
+             independent_verify(export_dir / "workspace" / run_result["manifest"], export_dir / "workspace", RECORDED) == [])
     ev.artifact(export_dir / "handoff.json", "handoff")
-    ev.artifact(export_dir / "workspace" / result["manifest"], "manifest")
-    ev.artifact(export_dir / "workspace" / "runs" / result["run_id"] / "report.json", "report", ship=False)  # profile top_values hold dataset text
+    ev.artifact(export_dir / "workspace" / run_result["manifest"], "manifest")
+    ev.artifact(export_dir / "workspace" / "runs" / run_result["run_id"] / "report.json", "report", ship=False)  # profile top_values hold dataset text
     ev.artifact(export_dir / "workspace" / "clean.jsonl", "dataset-jsonl", rows=len(expected_exported), ship=False)
     ev.data["extra"].update({"exported_rows": len(expected_exported), "manifest_sha256": handoff["manifest_sha256"]})
 ev.limit("CPU run: synthetic data, pattern-based PII masking (not anonymization), no performance claim.")
@@ -281,5 +286,3 @@ ev.limit("The SDK's GPU engine implements only filter and dedupe_exact; every ot
 ev.finalize(STATUS if not ev.failed_checks() else "FAILED")
 ev.write()
 print(ev.summary())
-if ev.data["status"] == "FAILED":
-    raise SystemExit(1)

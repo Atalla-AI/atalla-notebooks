@@ -1,152 +1,137 @@
-import marimo
+# %%
+# Atalla notebook 06 — plain Python 3.13, no marimo UI or shell magics.
+# Run in a live GPU session; copy the printed ZIP before the session ends.
+import os, sys, json, shutil, subprocess, tempfile, platform, re, hashlib, zipfile
+import importlib.metadata as md
+from pathlib import Path
 
-__generated_with = "0.26.1"
-app = marimo.App()
-
-
-@app.cell
-def _():
-    import importlib.metadata
-    import json
-    import os
-    import platform
-    import re
-    import shutil
-    import subprocess
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    import marimo as mo
-
-    return (
-        Path,
-        importlib,
-        json,
-        mo,
-        os,
-        platform,
-        re,
-        subprocess,
-        sys,
-        tempfile,
-    )
-
-
-@app.cell
-def _(mo):
-    NOTEBOOK = "06-native-sm120-build-and-smoke"
-    mo.md(r"""
-    # Native sm_120 build and smoke test
-
-    Clones `atalla-cuda` at a pinned commit, builds, inspects the binary, runs both
-    kernels once and packages an **UNVALIDATED** artifact. Needs `nvcc`, CMake and CuPy.
-    """)
-    return (NOTEBOOK,)
-
-
-@app.cell
-def _(importlib, json, os, re, subprocess):
-    def run_command(*command, timeout=1800, env=None, cwd=None):
-        """Run a command and capture its outcome; never raises for a failure."""
+# %%
+def build():
+    name = "06-native-sm120-build-and-smoke"
+    commit = "9dc802321d5b00702eeece94946d6df67cc3e11b"
+    root = Path(os.environ.get("ATALLA_OUTPUT_DIR", "atalla-output")).resolve() / name
+    root.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+    env = os.environ.copy()
+    report = {"notebook": name, "commit": commit, "python": platform.python_version(), "glibc": platform.libc_ver(), "steps": {}, "status": "ERROR", "release_status": "UNVALIDATED"}
+    artifact = None
+    def run(label, *args, cwd=None, timeout=1800, required=True):
+        print(f"Running {label}...", flush=True)
         try:
-            done = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
-                                  env={**os.environ, **(env or {})}, cwd=cwd)
-        except FileNotFoundError:
-            return {"ok": False, "error": f"{command[0]} not found"}
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": f"timed out after {timeout}s"}
-        return {"ok": done.returncode == 0, "code": done.returncode,
-                "stdout": done.stdout[-6000:], "stderr": done.stderr[-6000:]}
-
-
-    def sanitize(value):
-        """Remove GPU UUIDs, home paths and URLs before anything is exported."""
-        text = json.dumps(value, default=str)
-        text = re.sub(r"GPU-[0-9a-fA-F-]{20,}", "GPU-<redacted>", text)
-        text = re.sub(r"/(home|Users)/[^/\\\"\s]+", "/<home>", text)
-        text = re.sub(r"(https?|s3)://[^\s\\\"]+", "<url>", text)
-        return json.loads(text)
-
-
-    def package_versions(*names):
-        found = {}
-        for name in names:
+            p = subprocess.run([str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
+            r = {"ok": p.returncode == 0, "code": p.returncode, "stdout": p.stdout, "stderr": p.stderr}
+        except (OSError, subprocess.TimeoutExpired) as e:
+            r = {"ok": False, "error": str(e), "stdout": str(getattr(e,"stdout",None) or ""), "stderr": str(getattr(e,"stderr",None) or "")}
+        report["steps"][label] = r
+        if required and not r["ok"]:
+            raise RuntimeError(label + " failed: " + (r.get("stderr") or r.get("error", ""))[-2000:])
+        return r
+    def find(tool, dist=None):
+        found = shutil.which(tool, path=env.get("PATH"))
+        if found: return Path(found).absolute()
+        if dist:
             try:
-                found[name] = importlib.metadata.version(name)
-            except importlib.metadata.PackageNotFoundError:
-                found[name] = None
-        return found
+                d = md.distribution(dist)
+                for f in d.files or []:
+                    p = Path(d.locate_file(f))
+                    if p.name == tool and p.is_file() and os.access(p, os.X_OK): return p.absolute()
+            except md.PackageNotFoundError: pass
+        for base in [Path(sys.prefix), Path(sys.base_prefix), Path('/usr/local/cuda'), *Path('/usr/local').glob('cuda-*')]:
+            for p in [base/'bin'/tool, base/'lib/python3.13/site-packages/nvidia/cu13/bin'/tool]:
+                if p.is_file() and os.access(p, os.X_OK): return p.absolute()
+        return None
+    try:
+        report['status'] = 'PREFLIGHT_FAILED'
+        if sys.version_info[:2] != (3,13): raise RuntimeError('Python 3.13 required')
+        gpu = run('gpu', 'nvidia-smi', '--query-gpu=name,driver_version,compute_cap,memory.total', '--format=csv,noheader')['stdout']
+        if not any(row.split(',')[2].strip() == '12.0' for row in gpu.splitlines() if len(row.split(',')) >= 4): raise RuntimeError('No sm_120 GPU detected')
+        run('pip_check', sys.executable, '-m', 'pip', 'check', required=False)
+        tools = work/'tools'
+        missing = [pkg for exe,pkg in [('cmake','cmake'),('ninja','ninja')] if not find(exe,pkg)]
+        if missing:
+            run('install_build_tools', sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--target', tools, *[{'cmake':'cmake==4.5.1','ninja':'ninja==1.13.2'}[p] for p in missing])
+            env['PATH'] = str(tools/'bin') + os.pathsep + env.get('PATH','')
+            env['PYTHONPATH'] = str(tools) + os.pathsep + env.get('PYTHONPATH','')
+        nvcc = find('nvcc','nvidia-cuda-nvcc')
+        dump = find('cuobjdump','nvidia-cuda-cuobjdump')
+        if not dump:
+            run('install_inspector', sys.executable,'-m','pip','install','--no-cache-dir','--target',work/'inspect','nvidia-cuda-cuobjdump==13.4.92')
+            dump = next((p for p in (work/'inspect').rglob('cuobjdump') if p.is_file() and os.access(p,os.X_OK)),None)
+        if not nvcc:
+            run('install_nvcc', sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--target', work/'compiler', 'nvidia-cuda-nvcc==13.4.92')
+            nvcc = next((p for p in (work/'compiler').rglob('nvcc') if p.is_file() and os.access(p,os.X_OK)), None)
+        if not nvcc or not dump: raise RuntimeError('CUDA compiler or inspector missing after installation')
+        env['PATH'] = os.pathsep.join([str(nvcc.parent),str(dump.parent),env.get('PATH','')])
+        env['CUDACXX'] = str(nvcc)
+        env['CUDA_HOME'] = str(nvcc.parent.parent)
+        env['CMAKE_BUILD_PARALLEL_LEVEL'] = '4'
+        for tool in ('git','bash','cmake','ninja','g++'):
+            run('tool_'+tool,tool,'--version')
+        run('nvcc',nvcc,'--version')
+        run('cuobjdump',dump,'--version')
+        # Install CuPy into a private directory only when the current interpreter cannot import it.
+        probe = run('cupy_import', sys.executable, '-c', 'import cupy; print(cupy.__version__)', required=False)
+        if not probe['ok']:
+            cupy_target = work / 'cupy-deps'
+            run('install_cupy', sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--ignore-installed', '--target', cupy_target, 'cupy-cuda13x==14.2.0')
+            env['PYTHONPATH'] = str(cupy_target) + os.pathsep + env.get('PYTHONPATH', '')
+        env['CUDA_PATH'] = env['CUDA_HOME']
+        run('cupy', sys.executable, '-c', 'import cupy as c; print(c.__version__, c.__file__); assert str(c.cuda.Device().compute_capability) == "120"; assert int(c.arange(10).sum()) == 45; c.cuda.runtime.deviceSynchronize(); print("CUPY_OK")')
+        repo = work/'atalla-cuda'
+        report['status'] = 'SOURCE_FAILED'
+        run('clone','git','clone','--quiet','https://github.com/Atalla-AI/atalla-cuda',repo)
+        run('checkout','git','checkout','--detach',commit,cwd=repo)
+        if run('revision','git','rev-parse','HEAD',cwd=repo)['stdout'].strip()!=commit: raise RuntimeError('Commit mismatch')
+        report['status'] = 'BUILD_FAILED'
+        # Ninja avoids assuming GNU make is installed. Preserve repository build script.
+        env['CMAKE_GENERATOR'] = 'Ninja'
+        run('build','bash',repo/'scripts/build_sm120.sh',cwd=repo)
+        lib = repo/'build-sm120/libatalla_cuda.so'
+        if not lib.is_file(): raise RuntimeError('Expected library missing')
+        report['status'] = 'BINARY_INSPECTION_FAILED'
+        elf = run('device_code',dump,'--list-elf',lib)['stdout']
+        if not re.search(r'\bsm_120\b',elf): raise RuntimeError('No native sm_120 cubin found')
+        report['library_sha256'] = hashlib.sha256(lib.read_bytes()).hexdigest()
+        if find('ldd'): run('ldd','ldd',lib,required=False)
+        if find('readelf'): run('abi_symbols','readelf','--version-info',lib,required=False)
+        report['status'] = 'BUILT_SMOKE_FAILED'
+        env['ATALLA_CUDA_LIBRARY'] = str(lib)
+        env['PYTHONPATH'] = str(repo/'python') + os.pathsep + env.get('PYTHONPATH','')
+        run('smoke',sys.executable,'-c','import atalla_cuda; import cupy; result=atalla_cuda.smoke_test(); print(repr(result)); assert result is not False; cupy.cuda.runtime.deviceSynchronize(); print("SMOKE_OK")',cwd=repo,timeout=600)
+        report['status'] = 'PACKAGE_FAILED'
+        run('package',sys.executable,repo/'scripts/package_artifact.py',lib,cwd=repo)
+        candidate = repo/'dist/atalla_cuda-0.1.0-sm120-linux-x86_64.tar.gz'
+        if not candidate.is_file(): raise RuntimeError('Expected package missing')
+        import tarfile
+        with tarfile.open(candidate,'r:gz') as tar:
+            members = [m for m in tar.getmembers() if m.isfile() and Path(m.name).name == lib.name]
+            if not any(hashlib.sha256(tar.extractfile(m).read()).hexdigest()==report['library_sha256'] for m in members): raise RuntimeError('Packaged library mismatch')
+        artifact = work/'atalla_cuda-sm120.tar.gz'
+        shutil.copyfile(candidate,artifact)
+        report['artifact_sha256'] = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        report['status'] = 'SMOKE_PASSED'
+    except (Exception, KeyboardInterrupt) as e:
+        report['error'] = f'{type(e).__name__}: {e}'
+    def clean(s):
+        s = re.sub(r'GPU-[0-9a-fA-F-]{20,}', 'GPU-<redacted>', s)
+        s = re.sub(r'/(home|Users)/[^/\\"\s]+','/<home>',s)
+        return re.sub(r'(https?|s3)://[^\s\\"]+','<url>',s)
+    # Redact individual strings before JSON serialization.
+    def sanitize(x):
+        if isinstance(x,dict): return {k:sanitize(v) for k,v in x.items()}
+        if isinstance(x,list): return [sanitize(v) for v in x]
+        return clean(x) if isinstance(x,str) else x
+    report = sanitize(report)
+    evidence = work/(name+'-evidence.zip')
+    (work/'evidence.json').write_text(json.dumps(report,indent=2), encoding='utf-8')
+    with zipfile.ZipFile(evidence,'w',zipfile.ZIP_DEFLATED) as z:
+        z.write(work/'evidence.json','evidence.json')
+        if artifact is not None: z.write(artifact, artifact.name)
+    print('Final status:',report['status'], '\nEvidence:',evidence,flush=True)
+    return report,evidence,artifact
 
-    return run_command, sanitize
-
-
-@app.cell
-def _(mo, platform, run_command, sanitize):
-    _gpu = run_command("nvidia-smi", "--query-gpu=name,driver_version,compute_cap,memory.total",
-                       "--format=csv,noheader", timeout=30)
-    environment = {
-        "python": platform.python_version(),
-        "os": platform.freedesktop_os_release().get("PRETTY_NAME"),
-        "glibc": platform.libc_ver()[1],
-        "gpu": _gpu.get("stdout", "").strip().splitlines() if _gpu["ok"] else None,
-    }
-    mo.vstack([mo.md("**Detected now** (probed, not assumed):"), mo.json(sanitize(environment))])
-    return (environment,)
-
-
-@app.cell
-def _(mo):
-    run_button = mo.ui.run_button(label="Run")
-    run_button
-    return (run_button,)
-
-
-@app.cell
-def _(Path, mo, run_button, run_command, sys, tempfile):
-    mo.stop(not run_button.value, mo.md("Press **Run** to start. Nothing has executed yet."))
-    _folder = Path(tempfile.mkdtemp()) / "atalla-cuda"
-    _steps = {"clone": run_command("git", "clone", "--quiet", "https://github.com/Atalla-AI/atalla-cuda", str(_folder))}
-    _steps["checkout"] = run_command("git", "-C", str(_folder), "checkout", "--quiet", "9dc802321d5b00702eeece94946d6df67cc3e11b")
-    _steps["build"] = run_command("bash", str(_folder / "scripts/build_sm120.sh"))
-    _library = _folder / "build-sm120" / "libatalla_cuda.so"
-
-    results = {"status": "BUILD_FAILED", "steps": _steps}
-    package_bytes = None
-    if _library.is_file():
-        _env = {"ATALLA_CUDA_LIBRARY": str(_library), "PYTHONPATH": str(_folder / "python")}
-        _steps["smoke"] = run_command(sys.executable, "-c", "import atalla_cuda; atalla_cuda.smoke_test(); print('ok')",
-                                      env=_env, timeout=600)
-        _steps["package"] = run_command(sys.executable, str(_folder / "scripts/package_artifact.py"), str(_library))
-        _archive = _folder / "dist" / "atalla_cuda-0.1.0-sm120-linux-x86_64.tar.gz"
-        package_bytes = _archive.read_bytes() if _archive.is_file() else None
-        results["status"] = "SMOKE_PASSED" if _steps["smoke"]["ok"] else "BUILT_SMOKE_FAILED"
-    mo.output.append(mo.download(data=package_bytes, filename="atalla_cuda-sm120.tar.gz",
-                                 label="Download built artifact") if package_bytes else mo.md("No artifact."))
-    return (results,)
-
-
-@app.cell
-def _(NOTEBOOK, environment, json, mo, results, sanitize):
-    def _bundle():
-        import io
-        import zipfile
-
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("evidence.json", json.dumps(
-                {"notebook": NOTEBOOK, "environment": sanitize(environment),
-                 "results": sanitize(results)}, indent=2))
-        return buffer.getvalue()
-
-
-    mo.vstack([
-        mo.md(f"**Status: {results.get('status', 'UNKNOWN')}**"),
-        mo.json(sanitize(results)),
-        mo.download(data=_bundle(), filename=f"{NOTEBOOK}-evidence.zip",
-                    label="Download sanitized evidence"),
-    ])
-
-
-if __name__ == "__main__":
-    app.run()
+# %%
+report, evidence, artifact = build()
+print(json.dumps(report, indent=2))
+print("Evidence ZIP:", evidence)
+print("Native artifact:", artifact)

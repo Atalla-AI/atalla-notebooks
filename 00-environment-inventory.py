@@ -1,8 +1,6 @@
 import marimo
 
-__generated_with = "0.26.1"
-app = marimo.App()
-
+app = marimo.App(width="medium")
 
 @app.cell
 def _():
@@ -11,121 +9,93 @@ def _():
     import os
     import platform
     import re
-    import shutil
     import subprocess
     import sys
-    import tempfile
     from pathlib import Path
-
-    import marimo as mo
-
-    return importlib, json, mo, os, platform, re, subprocess
+    from zipfile import ZipFile, ZIP_DEFLATED
 
 
-@app.cell
-def _(mo):
-    NOTEBOOK = "00-environment-inventory"
-    mo.md(r"""
-    # Environment inventory
-
-    Records Python, OS, GPU, compiler and package facts for this session.
-    Prerequisites: none. Output contains no GPU UUIDs or home paths.
-    """)
-    return (NOTEBOOK,)
-
-
-@app.cell
-def _(importlib, json, os, re, subprocess):
-    def run_command(*command, timeout=1800, env=None, cwd=None):
-        """Run a command and capture its outcome; never raises for a failure."""
+    def run_command(*args):
         try:
-            done = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
-                                  env={**os.environ, **(env or {})}, cwd=cwd)
-        except FileNotFoundError:
-            return {"ok": False, "error": f"{command[0]} not found"}
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": f"timed out after {timeout}s"}
-        return {"ok": done.returncode == 0, "code": done.returncode,
-                "stdout": done.stdout[-6000:], "stderr": done.stderr[-6000:]}
+            result = subprocess.run(
+                args, capture_output=True, text=True, timeout=60
+            )
+            return {
+                "ok": result.returncode == 0,
+                "stdout": result.stdout.strip(),
+                "stderr": result.stderr.strip(),
+                "returncode": result.returncode,
+            }
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "error": str(exc)}
 
 
     def sanitize(value):
-        """Remove GPU UUIDs, home paths and URLs before anything is exported."""
-        text = json.dumps(value, default=str)
+        text = json.dumps(value, ensure_ascii=True)
         text = re.sub(r"GPU-[0-9a-fA-F-]{20,}", "GPU-<redacted>", text)
-        text = re.sub(r"/(home|Users)/[^/\\\"\s]+", "/<home>", text)
-        text = re.sub(r"(https?|s3)://[^\s\\\"]+", "<url>", text)
+        text = re.sub(r'/(home|Users)/[^/\\"\s]+', "/<home>", text)
+        text = re.sub(r'(https?|s3)://[^\s\\"]+', "<url>", text)
         return json.loads(text)
 
 
-    def package_versions(*names):
-        found = {}
-        for name in names:
-            try:
-                found[name] = importlib.metadata.version(name)
-            except importlib.metadata.PackageNotFoundError:
-                found[name] = None
-        return found
+    print("Collecting environment inventory...", flush=True)
 
-    return run_command, sanitize
+    packages = sorted({
+        f"{dist.metadata['Name']}=={dist.version}"
+        for dist in importlib.metadata.distributions()
+        if dist.metadata.get("Name")
+    }, key=str.lower)
 
+    gpu = run_command(
+        "nvidia-smi",
+        "--query-gpu=name,driver_version,compute_cap,memory.total,power.limit",
+        "--format=csv,noheader",
+    )
+    gpu_summary = run_command("nvidia-smi")
+    nvcc = run_command("nvcc", "--version")
 
-@app.cell
-def _(mo, platform, run_command, sanitize):
-    _gpu = run_command("nvidia-smi", "--query-gpu=name,driver_version,compute_cap,memory.total",
-                       "--format=csv,noheader", timeout=30)
-    environment = {
-        "python": platform.python_version(),
-        "os": platform.freedesktop_os_release().get("PRETTY_NAME"),
-        "glibc": platform.libc_ver()[1],
-        "gpu": _gpu.get("stdout", "").strip().splitlines() if _gpu["ok"] else None,
-    }
-    mo.vstack([mo.md("**Detected now** (probed, not assumed):"), mo.json(sanitize(environment))])
-    return (environment,)
+    try:
+        os_name = platform.freedesktop_os_release().get("PRETTY_NAME")
+    except OSError:
+        os_name = platform.system()
 
+    evidence = sanitize({
+        "notebook": "00-environment-inventory",
+        "environment": {
+            "python": platform.python_version(),
+            "os": os_name,
+            "glibc": platform.libc_ver()[1],
+            "architecture": platform.machine(),
+            "logical_cpus": os.cpu_count(),
+        },
+        "results": {
+            "status": "RECORDED",
+            "python_3_13": sys.version_info[:2] == (3, 13),
+            "gpu_query": gpu,
+            "nvidia_smi": gpu_summary,
+            "nvcc": nvcc,
+            "package_count": len(packages),
+            "packages": packages,
+        },
+    })
 
-@app.cell
-def _(mo):
-    run_button = mo.ui.run_button(label="Run")
-    run_button
-    return (run_button,)
+    output = Path("environment_inventory")
+    output.mkdir(exist_ok=True)
 
+    json_text = json.dumps(evidence, indent=2)
+    (output / "evidence.json").write_text(json_text, encoding="utf-8")
+    (output / "pip-packages.txt").write_text(
+        "\n".join(evidence["results"]["packages"]) + "\n", encoding="utf-8"
+    )
 
-@app.cell
-def _(importlib, mo, os, run_button, run_command):
-    mo.stop(not run_button.value, mo.md("Press **Run** to start. Nothing has executed yet."))
-    _packages = sorted({f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions()},
-                       key=str.lower)
-    _nvcc = run_command("nvcc", "--version", timeout=60)
-    _smi = run_command("nvidia-smi", "--query-gpu=name,driver_version,compute_cap,memory.total,power.limit",
-                       "--format=csv,noheader", timeout=60)
-    results = {"status": "RECORDED", "logical_cpus": os.cpu_count(),
-               "gpu_query": _smi.get("stdout") or _smi.get("error"),
-               "nvcc": _nvcc.get("stdout") or _nvcc.get("error"),
-               "package_count": len(_packages), "packages": _packages}
-    return (results,)
+    with ZipFile(output / "00-environment-inventory-evidence.zip", "w", ZIP_DEFLATED) as archive:
+        for filename in ("evidence.json", "pip-packages.txt"):
+            archive.write(output / filename, arcname=filename)
 
-
-@app.cell
-def _(NOTEBOOK, environment, json, mo, results, sanitize):
-    def _bundle():
-        import io
-        import zipfile
-
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("evidence.json", json.dumps(
-                {"notebook": NOTEBOOK, "environment": sanitize(environment),
-                 "results": sanitize(results)}, indent=2))
-        return buffer.getvalue()
-
-
-    mo.vstack([
-        mo.md(f"**Status: {results.get('status', 'UNKNOWN')}**"),
-        mo.json(sanitize(results)),
-        mo.download(data=_bundle(), filename=f"{NOTEBOOK}-evidence.zip",
-                    label="Download sanitized evidence"),
-    ])
+    print(json_text)
+    print("\nInventory complete.")
+    print("Files saved in:", output)
+    return
 
 
 if __name__ == "__main__":

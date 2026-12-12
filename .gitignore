@@ -6,3 +6,4 @@ __marimo__/
 *.csv
 *.jsonl
 .env
+atalla-output/

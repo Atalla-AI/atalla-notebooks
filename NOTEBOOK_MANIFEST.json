@@ -1,0 +1,203 @@
+{
+  "schema": "atalla.notebook-manifest/1",
+  "source_archive_sha256": "aad08abc9113f9dcd054a1f59c845952451e7fd68ea9bc273486d9bbc253cfa0",
+  "sdk": {
+    "distribution": "atalla-ai",
+    "repository": "Atalla-AI/atalla",
+    "pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a"
+  },
+  "notebooks": [
+    {
+      "file": "00-environment-inventory.py",
+      "sha256": "13f10ad6a0fe001e4d9ba3f1a8462f7bf2a6da9691c9ac9f443eb8c60509d64a",
+      "format": "native-marimo-wrapper",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "cpu",
+      "observed_historical_state": "RECORDED",
+      "notes": "Environment inventory only.",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "01-python-dependency-preflight.py",
+      "sha256": "5f56a4fcd9f2da02b3e0d148f0dd57a6e0f24a248c502131a012173ed36537c5",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "cpu",
+      "observed_historical_state": "PASS",
+      "notes": "Mentions marimo in text only.",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "02-rapids-installation-validation.py",
+      "sha256": "ffd1f7cc20ebf6b0027b12ff8322fb6a496a755f898fdb7ae01bd9273ca0660d",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "gpu",
+      "observed_historical_state": "ATTENTION",
+      "notes": "RAPIDS 26.08 install; a later run hit cudaErrorInsufficientDriver (CUDA runtime newer than the driver).",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "03-duckdb-huggingface-validation.py",
+      "sha256": "e2c109f93be2177823cb8b73988701782b84f747574ee2ca3ca4a55d4b34c740",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "cpu",
+      "observed_historical_state": "PASS",
+      "notes": "",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "04-sirius-gpu-validation.py",
+      "sha256": "2389892e8aa46cf6594d143fa4336d4a751fa8f17c8bfd079f6fe111417bb01d",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "gpu",
+      "observed_historical_state": "BLOCKED_IO_URING",
+      "notes": "molab platform limitation; experimental and non-blocking. Not bypassed.",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "05-native-sm120-compiler-preflight.py",
+      "sha256": "d136397a3e4359433be1ada4edf6f446b4db7c4b1306e7ecfb806704b7ff95f8",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "gpu",
+      "observed_historical_state": "PASS",
+      "notes": "nvcc 13.4 compiled and ran an sm_120 kernel.",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "06-native-sm120-build-and-smoke.py",
+      "sha256": "68100602093e8201a0f242aec386b2ff9e1417c430732857341b3ba721c78f4b",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "gpu",
+      "observed_historical_state": "SMOKE_PASSED",
+      "notes": "Built atalla-cuda 9dc8023; library sha256 f7ca0480... Reports release_status UNVALIDATED.",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "07-native-sm120-correctness.py",
+      "sha256": "93b5a090512169eace9580a5efbcadea41a976b78d80d7e88b5243929ca4adcc",
+      "format": "native-marimo-wrapper",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "gpu",
+      "observed_historical_state": "PASS",
+      "notes": "12 passed, 0 failed, 0 skipped (cpu+gpu interpreters). Tested library sha256 7f6af5a9... differs from 06. Reports release_status UNVALIDATED (mixed-process library-cache behavior not fixed).",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "08-duckdb-polars-cudf-benchmark.py",
+      "sha256": "a73d56f469ad27853d583de00dfab3d2433d01c7af923cb584ee4505ee603abd",
+      "format": "plain-script",
+      "origin": "molab export 2026-12-12 (immutable copy)",
+      "immutable": true,
+      "expected_mode": "cpu",
+      "observed_historical_state": "MEASURED",
+      "notes": "CPU-only benchmark: cudf is null and the session had no GPU. Not a GPU benchmark pass.",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "re-run in molab if its claim is needed again"
+    },
+    {
+      "file": "09-data-profiling-and-quality.py",
+      "sha256": "b3101605a9d7e9a7482ca4eb7c658ead38aaa30469ff6fcc7cd2dd9f1357e34d",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "expected_status": "CPU PASS expected",
+      "notes": "assess() on synthetic tickets vs Polars/DuckDB",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "10-deduplication-and-privacy.py",
+      "sha256": "e2083768fc37c699ed477d5480eb15a7a8f9a576267354583ce722b581863d5d",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "expected_status": "CPU PASS expected",
+      "notes": "exact/near dedup and PII candidates vs references",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "11-embedding-similarity-and-cuvs.py",
+      "sha256": "c9700d78a847de4d9095b456943d4f18c65031cea8b3ecc301550539d868f556",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu+optional-gpu",
+      "expected_status": "CPU_ONLY expected; GPU_VALIDATED only from a molab run",
+      "notes": "cuVS path never run on a GPU yet",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
+      "file": "12-ai-training-dataset-preparation.py",
+      "sha256": "1e6670bb765a99be58eadd9f36e262af4fd80435b924670131b27311bbe726ec",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "expected_status": "CPU PASS expected",
+      "notes": "SFT/chat JSONL, split, RAG chunks",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "13-atalla-sdk-end-to-end.py",
+      "sha256": "ef9ac91befdb73022afa4075f63e1c99ccbf5cf64d261fb21688b8f60313600e",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu+optional-gpu",
+      "expected_status": "CPU_ONLY expected; GPU_VALIDATED only from a molab run with ATALLA_ENGINE=gpu",
+      "notes": "cuDF phase never run on a GPU yet",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
+      "file": "14-firebase-artifact-integration.py",
+      "sha256": "6e58fbae4323a6a8ee9cdd45ba84a33af1c077b51156cb353dcd861c82b9de21",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "expected_status": "PAYLOAD_READY (offline); EMULATOR_VALIDATED only with local emulators",
+      "notes": "",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "15-release-evidence-export.py",
+      "sha256": "1a2dff6d313d9373ad2bba466cb53c6f2d18bef4c2139fb442da69ec83c18962",
+      "format": "plain-python-3.13",
+      "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "expected_status": "PASS (gate self-tests); release verdict in evidence",
+      "notes": "",
+      "sdk_pin": "da38f6dd77a49027ef78b1947887c57e5e31da5a",
+      "remaining_validation": "none beyond CI"
+    }
+  ]
+}

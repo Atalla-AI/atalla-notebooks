@@ -53,7 +53,7 @@ class Fake:
 
 
 def bootstrap(tmp_path, monkeypatch, fake, **env):
-    for key in ("ATALLA_ENABLE_GPU", "ATALLA_ENGINE", "ATALLA_CPU_ONLY", "CUDA_VISIBLE_DEVICES", "ATALLA_RAPIDS_RETRY", "ATALLA_RAPIDS_WITH_CUVS"):
+    for key in ("ATALLA_ENABLE_GPU", "ATALLA_ENGINE", "ATALLA_CPU_ONLY", "CUDA_VISIBLE_DEVICES", "ATALLA_RAPIDS_RETRY", "ATALLA_RAPIDS_WITH_CUVS", "ATALLA_RAPIDS_REPROBE"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -168,3 +168,32 @@ def test_cuvs_is_only_requested_when_asked_and_changes_the_cache_identity(tmp_pa
     assert ns_plain["rapids_state"]["with_cuvs"] is False and ns_cuvs["rapids_state"]["with_cuvs"] is True
     assert ns_plain["rapids_state"]["identity"] != ns_cuvs["rapids_state"]["identity"]
     assert ns_plain["RAPIDS_PACKAGES"] == ns_cuvs["RAPIDS_PACKAGES"] and len(ns_plain["RAPIDS_PACKAGES"]) == 7  # the founder's list is untouched
+
+
+def test_reprobe_reruns_only_the_probes_after_a_failed_validation_without_reinstalling(tmp_path, monkeypatch):
+    failing = Fake(tmp_path, probe_stderr="cudaErrorInsufficientDriver")
+    first = bootstrap(tmp_path, monkeypatch, failing, ATALLA_ENABLE_GPU="1")
+    assert first["rapids_state"]["status"] == "GPU_VALIDATION_FAILED"
+    root = Path(first["rapids_state"]["dir"])
+    assert (root / "installed.json").exists() and (root / "blocked.json").exists() and not (root / "verified.json").exists()
+    blocked = bootstrap(tmp_path, monkeypatch, Fake(tmp_path), ATALLA_ENABLE_GPU="1")
+    assert blocked["rapids_state"]["status"] == "BLOCKED"  # no automatic loop, as before
+    healthy = Fake(tmp_path)
+    again = bootstrap(tmp_path, monkeypatch, healthy, ATALLA_ENABLE_GPU="1", ATALLA_RAPIDS_REPROBE="1")
+    assert again["rapids_state"]["status"] == "PASS" and again["rapids_state"]["reprobe"] is True and again["rapids_state"]["reused"] is True
+    assert not any(c[1:4] == ["-m", "pip", "install"] or "--dry-run" in c or c[1:3] == ["-m", "venv"] for c in healthy.calls), healthy.calls
+    assert (root / "verified.json").exists() and not (root / "blocked.json").exists()
+
+
+def test_reprobe_without_a_completed_install_does_not_pretend(tmp_path, monkeypatch):
+    fake = Fake(tmp_path)
+    ns = bootstrap(tmp_path, monkeypatch, fake, ATALLA_ENABLE_GPU="1", ATALLA_RAPIDS_REPROBE="1")
+    assert ns["rapids_state"]["reprobe"] is False and ns["rapids_state"]["status"] == "PASS"  # fell through to the normal full install
+    assert any(c[1:4] == ["-m", "pip", "install"] for c in fake.calls)
+
+
+def test_retry_still_wipes_and_reinstalls_even_when_an_install_exists(tmp_path, monkeypatch):
+    first = bootstrap(tmp_path, monkeypatch, Fake(tmp_path, probe_stderr="boom"), ATALLA_ENABLE_GPU="1")
+    again = Fake(tmp_path)
+    ns = bootstrap(tmp_path, monkeypatch, again, ATALLA_ENABLE_GPU="1", ATALLA_RAPIDS_RETRY="1", ATALLA_RAPIDS_REPROBE="1")
+    assert ns["rapids_state"]["reprobe"] is False and any(c[1:4] == ["-m", "pip", "install"] for c in again.calls)

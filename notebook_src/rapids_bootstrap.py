@@ -113,14 +113,20 @@ def rapids_bootstrap():
             rapids_state.update(dir=str(rapids_root), identity=identity)
             rapids_venv_python = rapids_root / "venv" / "bin" / "python"
             marker_ok, marker_blocked = rapids_root / "verified.json", rapids_root / "blocked.json"
-            if marker_blocked.exists() and os.environ.get("ATALLA_RAPIDS_RETRY") != "1":
+            marker_installed = rapids_root / "installed.json"  # written once the hash-pinned install and `pip check` succeeded
+            reprobe = (os.environ.get("ATALLA_RAPIDS_REPROBE") == "1" and os.environ.get("ATALLA_RAPIDS_RETRY") != "1"
+                       and marker_installed.exists() and rapids_venv_python.is_file())  # probes only: no reinstall, no download
+            rapids_state["reprobe"] = reprobe
+            if marker_blocked.exists() and os.environ.get("ATALLA_RAPIDS_RETRY") != "1" and not reprobe:
                 blocked = json.loads(marker_blocked.read_text())
                 rapids_block("BLOCKED", "an earlier install in this session failed its probes; set ATALLA_RAPIDS_RETRY=1 to retry: "
                              + blocked.get("reason", ""), blocked.get("failure_code"))
             else:
-                if rapids_root.exists() and not (marker_ok.exists() and rapids_venv_python.is_file()):
+                if rapids_root.exists() and not reprobe and not (marker_ok.exists() and rapids_venv_python.is_file()):
                     shutil.rmtree(rapids_root)  # incomplete or retried environment: never reuse it
-                reuse = marker_ok.exists() and rapids_venv_python.is_file()
+                if reprobe:
+                    marker_blocked.unlink(missing_ok=True)
+                reuse = reprobe or (marker_ok.exists() and rapids_venv_python.is_file())
                 rapids_root.mkdir(parents=True, exist_ok=True)
                 if not reuse:
                     (rapids_root / "constraints.txt").write_text("".join(f"{n}=={v}\n" for n, v in RAPIDS_OBSERVED.items()))
@@ -153,6 +159,7 @@ def rapids_bootstrap():
                             rapids_block("INSTALL_FAILED", " ".join(s["stderr"] for s in rapids_state["steps"][-2:]),
                                          rapids_failure_code(" ".join(s["stderr"] for s in rapids_state["steps"][-2:])))
                         else:
+                            marker_installed.write_text(json.dumps({"identity": identity, "requested": rapids_requested_packages}))
                             with (rapids_root / "requirements-resolved.txt").open("w") as handle:
                                 subprocess.run([str(rapids_venv_python), "-m", "pip", "freeze"], env=rapids_env(), stdout=handle, check=False, timeout=300)
                 if rapids_state["status"] == "RUNNING":  # nothing blocked it: probe (also revalidates a reused environment)

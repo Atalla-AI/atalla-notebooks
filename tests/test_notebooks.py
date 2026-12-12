@@ -1,8 +1,10 @@
 """Notebook contract tests.
 
 * 00-08: immutable historical copies, checked byte-for-byte against NOTEBOOK_MANIFEST.json.
-* 09-15: plain Python 3.13, checked statically and (when atalla-ai is importable) by running them in
-  fresh interpreters. Nothing here executes a GPU operation or installs a package.
+* 09-15: marimo apps (imports cell, RAPIDS install cell, Atalla cell, evidence cell, gate cell), checked
+  statically and (when atalla-ai is importable) by running every cell except the RAPIDS install cell and
+  the marimo UI cells in fresh interpreters (tests/notebook_launcher.py). Nothing here executes a GPU
+  operation or installs a package.
 """
 
 import ast
@@ -63,7 +65,7 @@ def test_legacy_notebook_is_byte_identical_to_the_recorded_snapshot(path):
     assert sha(path) == entry["sha256"], f"{path.name} was modified; 00-08 are immutable copies"
 
 
-def test_manifest_matches_current_plain_notebooks():
+def test_manifest_matches_current_marimo_notebooks():
     for path in PLAIN:
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
@@ -85,42 +87,90 @@ def test_legacy_format_discrepancy_is_documented():
         assert has_marimo == (path.name[:2] in {"00", "07"})
 
 
-# --- plain-Python contract for 09-15 ---------------------------------------------------------------
+# --- marimo contract for 09-15 ---------------------------------------------------------------
+REFERENCE = (ROOT / "notebook_src" / "rapids_first_cell_reference.py").read_text()
+GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "13-atalla-sdk-end-to-end": 6}  # name -> number of cells
+
+
+def cells_of(path):
+    tree = ast.parse(path.read_text())
+    return [n for n in tree.body if isinstance(n, ast.FunctionDef)
+            and any(ast.unparse(d).startswith("app.cell") for d in n.decorator_list)]
+
+
+def test_the_founder_reference_cell_is_immutable():
+    """notebook_src/rapids_first_cell_reference.py is the baseline script, byte for byte (hash pinned here)."""
+    assert hashlib.sha256(REFERENCE.encode()).hexdigest() == (
+        "553e6ff27ca353a200d7136ccba36a7f946f30d497adec3b9cf1f87382e895d5"), "rapids_first_cell_reference.py must never be edited"
+    assert REFERENCE.count("'cudf-cu13==26.8.*'") == 1 and "pypi.nvidia.com" in REFERENCE
+
+
 @pytest.mark.parametrize("path", PLAIN, ids=lambda p: p.stem)
-def test_plain_notebook_static_invariants(path):
+def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
+    text = path.read_text()
+    assert text.startswith("import marimo\n") and 'marimo.App(width="medium", auto_download=["html"])' in text
+    assert text.rstrip().endswith('if __name__ == "__main__":\n    app.run()')
+    cells = cells_of(path)
+    sources = [ast.get_source_segment(text, c) for c in cells]
+    imports_src = sources[1]
+    for statement in [l for l in REFERENCE.split("RAPIDS_PACKAGES = [")[0].splitlines() if l.strip()]:
+        assert statement in imports_src.replace("\n    ", "\n"), statement  # founder's imports, verbatim
+    has_bootstrap = any("def rapids_bootstrap" in s for s in sources)
+    assert has_bootstrap == (path.stem in GPU_NOTEBOOKS), "only GPU notebooks carry the RAPIDS first cell"
+    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 5)
+    if has_bootstrap:
+        assert "def rapids_bootstrap" in sources[2] and "NotebookExit" in sources[3]  # bootstrap precedes every other cell
+        boot = sources[2]
+        for probe in ("import cupy as c; assert int(c.arange(10).sum()) == 45", "import cudf,cugraph;", "GPUEngine(raise_on_fail=True)"):
+            assert probe in boot  # the seven original probes
+        for selector in ("'cudf-cu13==26.8.*'", "'cupy-cuda13x==14.1.1'"):
+            assert selector in boot
+        assert "--require-hashes" in boot and "ATALLA_ENABLE_GPU" in boot and "LD_LIBRARY_PATH" not in boot.replace("no LD_LIBRARY_PATH edits", "")
+    else:
+        assert "pypi.nvidia.com" not in text
+
+
+@pytest.mark.parametrize("path", PLAIN, ids=lambda p: p.stem)
+def test_marimo_notebook_static_invariants(path):
     text = path.read_text()
     tree = ast.parse(text)
-    functions = [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    assert "main" not in functions
     for node in ast.walk(tree):
-        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
-            assert not (isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__")
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            names = [a.name for a in node.names] + [getattr(node, "module", None) or ""]
-            assert not any(n.split(".")[0] == "marimo" for n in names)
         if isinstance(node, ast.Call):
             callee = ast.unparse(node.func)
             assert callee not in {"input", "os.system", "os.popen", "exec", "eval"}
             for keyword in node.keywords:
                 assert not (keyword.arg == "shell" and getattr(keyword.value, "value", False) is True)
-    for forbidden in ("marimo.App", "@app.cell", "app.run", "mo.ui", "google.colab"):
-        assert forbidden not in text
+        if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+            assert ast.unparse(node.exc.func) != "SystemExit", "SystemExit is unsafe inside a marimo cell"
+    assert "google.colab" not in text and "mo.ui" not in text
     for number, line in enumerate(text.splitlines(), 1):
         assert not re.match(r"^\s*[!%]", line), f"{path.name}:{number} looks like a shell escape or magic"
 
 
 @pytest.mark.parametrize("path", PLAIN, ids=lambda p: p.stem)
-def test_plain_notebook_has_no_import_time_install_or_gpu_import(path):
-    text = path.read_text()
-    assert "import cudf" not in text.replace('"import cudf"', "") or path.stem.startswith("11")
-    tree = ast.parse(text)
-    top_level_gpu = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))
-                     and any(a.name.split(".")[0] in {"cudf", "cuvs", "cupy", "rmm"} for a in getattr(n, "names", []))]
+def test_no_two_cells_define_the_same_public_name(path):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import build_marimo_notebooks as generator
+    seen = {}
+    for cell in cells_of(path):
+        scope = generator.Scope()
+        for statement in cell.body:
+            scope.visit(statement)
+        for name in generator.public(scope.bound):
+            assert name not in seen, f"{name} defined by two cells"
+            seen[name] = cell.lineno
+
+
+@pytest.mark.parametrize("path", PLAIN, ids=lambda p: p.stem)
+def test_body_cell_has_no_import_time_install_or_top_level_gpu_import(path):
+    atalla_cell = cells_of(path)[3]
+    top_level_gpu = [n for n in atalla_cell.body if isinstance(n, (ast.Import, ast.ImportFrom))
+                     and any(a.name.split(".")[0] in {"cudf", "cuvs", "cupy", "rmm"} for a in n.names)]
     assert not top_level_gpu
 
 
-def test_checked_in_plain_notebooks_are_current():
-    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_plain_notebooks.py"), "--check"],
+def test_checked_in_marimo_notebooks_are_current():
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_marimo_notebooks.py"), "--check"],
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stdout
 
@@ -238,10 +288,9 @@ def test_sdk_identity_reports_a_missing_package(tmp_path, monkeypatch):
 def run_notebook(name, tmp_path, extra_env=None, pythonpath=None, timeout=600):
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "CUDA_VISIBLE_DEVICES": "",
            "ATALLA_OUTPUT_DIR": str(tmp_path / "out"), **(extra_env or {})}
-    if pythonpath is not None:
-        env["PYTHONPATH"] = pythonpath
-    return subprocess.run([sys.executable, str(ROOT / f"{name}.py")], capture_output=True, text=True,
-                          env=env, timeout=timeout, cwd=tmp_path)
+    launcher = ROOT / "tests" / "notebook_launcher.py"
+    return subprocess.run([sys.executable, str(launcher), pythonpath or "", str(ROOT / f"{name}.py")],
+                          capture_output=True, text=True, env=env, timeout=timeout, cwd=tmp_path)
 
 
 def run_isolated(name, tmp_path, paths, extra_env=None, timeout=600):
@@ -317,7 +366,7 @@ def test_install_requires_a_full_commit_sha(tmp_path, ref, sdk_visible):
 
 # --- execution of 09-15 (needs an importable atalla-ai) ---------------------------------------------------
 @needs_sdk
-def test_plain_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
+def test_marimo_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
     expected = {"09-data-profiling-and-quality": {"PASS"}, "10-deduplication-and-privacy": {"PASS"},
                 "11-embedding-similarity-and-cuvs": {"CPU_ONLY"}, "12-ai-training-dataset-preparation": {"PASS"},
                 "13-atalla-sdk-end-to-end": {"CPU_ONLY"}, "14-firebase-artifact-integration": {"PAYLOAD_READY"},
@@ -370,7 +419,7 @@ def test_gpu_request_without_a_gpu_never_claims_gpu(tmp_path):
 
 @needs_sdk
 def test_runner_script_executes_and_reports_exit_status(tmp_path):
-    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "run_plain_notebooks.py"), "--output-dir",
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "run_notebooks.py"), "--output-dir",
                            str(tmp_path / "o"), "--only", "09", "10"],
                           capture_output=True, text=True, env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}, timeout=600)
     assert done.returncode == 0, done.stdout[-800:] + done.stderr[-800:]

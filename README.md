@@ -6,7 +6,7 @@ They come in **two formats**; the numbering does not tell you which.
 | Range | Format | Source of truth | May be edited? |
 | --- | --- | --- | --- |
 | 00–08 | historical molab validation notebooks, copied **byte for byte** from the 2026-12-12 molab export. 00 and 07 are native `marimo.App` wrappers; 01–06 and 08 are plain scripts. | the files themselves, pinned by SHA-256 in `NOTEBOOK_MANIFEST.json` | **No.** A test fails if a byte changes. |
-| 09–15 | plain Python 3.13: top-level sequential code, optional `# %%` cell markers, no `main`, no marimo, no widgets | `notebook_src/` (shared prelude + one body each), composed by `scripts/build_plain_notebooks.py` | edit `notebook_src/`, rebuild |
+| 09–15 | marimo apps (Python 3.13): title, imports, [opt-in RAPIDS first cell in 09 and 13], Atalla checks, [GPU stage in 09], evidence download, status gate | `notebook_src/` (shared prelude + one body each + `rapids_first_cell.py`), composed by `scripts/build_marimo_notebooks.py` | edit `notebook_src/`, rebuild |
 
 Not all sixteen are GUI notebooks and not all are GUI-free. `scripts/build_notebooks.py` (which once rewrote
 everything as marimo apps) is retired.
@@ -29,11 +29,11 @@ Historical statuses are evidence of one session each, not guarantees.
 | 08 | DuckDB/Polars/cuDF benchmark | MEASURED | **CPU only**: `cudf` is null and that session had no GPU |
 | 09–15 | rewritten | — | see below |
 
-## Notebooks 09–15 (plain Python)
+## Notebooks 09–15 (marimo)
 
 ```
-python3.13 scripts/run_plain_notebooks.py --output-dir atalla-output     # runs 09..15 in order
-python3.13 09-data-profiling-and-quality.py                              # or any one on its own
+marimo edit 09-data-profiling-and-quality.py                  # molab or a GPU machine: runs every cell
+python3.13 scripts/run_notebooks.py --output-dir atalla-output  # laptop/CI: Atalla cells only, 09..15 in order
 ```
 
 | # | What it does | Default status |
@@ -49,12 +49,31 @@ python3.13 09-data-profiling-and-quality.py                              # or an
 A notebook can be `DEPENDENCY_BLOCKED`, `GPU_UNAVAILABLE`, `FAILED`, … and says so; `PASS` is always scoped
 to the checks listed in its evidence.
 
+### Cells, the GPU first cell and lost output
+
+* Every notebook: title, imports (the founder's import block, verbatim from `notebook_src/rapids_first_cell_reference.py`),
+  the Atalla checks, an evidence cell with **download buttons** and a status gate. Notebooks 09 and 13 additionally carry the
+  **RAPIDS first cell** (`notebook_src/rapids_bootstrap.py`) directly after the imports; 09 also has a GPU stage cell.
+  10, 11, 12, 14 and 15 start no GPU process and install nothing (10/11/12 GPU phases are not implemented yet).
+* The first cell is **opt-in**: set `ATALLA_ENABLE_GPU=1` (or `ATALLA_ENGINE=gpu`) once, before opening the notebook. It never runs
+  with `ATALLA_CPU_ONLY=1`. It checks `nvidia-smi`, builds a venv in the system temp folder, turns the pip dry-run report into a
+  hash-pinned requirements file and installs exactly that, runs the founder's seven probes, and exposes `rapids_python`.
+  Differences from the founder's reference script are listed at the top of the cell. The resolution and the freeze describe **that
+  session only** - they are not a lock for other sessions. Cuvs is not part of it.
+* Notebook 09's GPU stage runs the founder's validated cuDF/CuPy/RMM/cuDF-Polars/Dask-cuDF/cuML/cuGraph cross-check (embedded as
+  `notebook_src/gpu_stage_09_child.py`) in `rapids_python`, links it to the CPU evidence by dataset SHA-256, CPU evidence hash, SDK pin and
+  child hash, and then runs the SDK's RAPIDS worker (`atalla-ai >= 0.1.0a3`) for `dedupe_exact` and `filter` against the same pipeline on the
+  CPU. Evidence: `rapids-integration/rapids-integration.json` (`atalla.rapids-integration/2`; the founder's /1 files remain valid history).
+* Marimo output disappears with the session; download the ZIPs from the last cell. Notebooks 14 and 15 read earlier notebooks' evidence
+  from `ATALLA_OUTPUT_DIR`: run 09-15 in one session or give 15 `ATALLA_EVIDENCE_PATHS`.
+* `scripts/run_notebooks.py` and the tests run the cells without the marimo UI; the bootstrap cell is inert there, and the launcher
+  refuses to run it when a GPU is requested and allowed.
+
 ### SDK dependency (the notebook-09 failure, fixed)
 
 The earlier notebook 09 skipped installing the SDK and then crashed with `ModuleNotFoundError: atalla`.
 Now every SDK notebook first verifies that the importable `atalla` is the `atalla-ai` distribution with the
-expected API. If not, it writes `DEPENDENCY_BLOCKED` evidence, prints a reproducible command and exits with
-status 2. **Nothing is installed unless you set `ATALLA_ALLOW_INSTALL=1`**, which installs the pinned commit
+expected API. If not, it writes `DEPENDENCY_BLOCKED` evidence, prints a reproducible command and stops (exit status 2 under `run_notebooks.py`). **Nothing is installed unless you set `ATALLA_ALLOW_INSTALL=1`**, which installs the pinned commit
 (`da38f6dd77a49027ef78b1947887c57e5e31da5a`, override with `ATALLA_SDK_REF=<40-hex>`) with `pip --target` into `<output>/_sdk/`; never the
 system Python.
 

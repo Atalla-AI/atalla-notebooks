@@ -596,8 +596,8 @@ ev.check("pickle-looking content is just data and is rejected as JSON", rejected
 # %%
 supplied = [Path(p) for p in os.environ.get("ATALLA_EVIDENCE_PATHS", "").split(os.pathsep) if p]
 if not supplied:
-    for name in sorted(NEW_FORMAT - {NOTEBOOK_NAMES["15"]}):
-        candidate = OUTPUT_ROOT / name / f"{name}-evidence.zip"
+    for evidence_name in sorted(NEW_FORMAT - {NOTEBOOK_NAMES["15"]}):
+        candidate = OUTPUT_ROOT / evidence_name / f"{evidence_name}-evidence.zip"
         if candidate.is_file():
             supplied.append(candidate)
 sources = {}
@@ -651,5 +651,3 @@ ev.limit("The release verdict is in extra.release_statuses; this notebook's own 
 ev.finalize("PASS")
 ev.write()
 print(ev.summary())
-if ev.data["status"] == "FAILED":
-    raise SystemExit(1)

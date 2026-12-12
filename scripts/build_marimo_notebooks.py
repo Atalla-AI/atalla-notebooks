@@ -1,0 +1,325 @@
+"""Compose the marimo notebooks 09-15 from notebook_src/.
+
+    python3.13 scripts/build_marimo_notebooks.py          # write the files
+    python3.13 scripts/build_marimo_notebooks.py --check  # exit 1 if a checked-in file is stale
+
+Cell layout of every generated notebook (the layout of the executed molab notebook 09):
+
+    0  title (mo.md)           intro text of the notebook
+    1  imports                 first half of notebook_src/rapids_first_cell.py, verbatim
+    2  RAPIDS 26.08            second half of notebook_src/rapids_first_cell.py, verbatim
+    3  Atalla checks           shared prelude + the notebook body (imports already provided by cell 1)
+    4  evidence                evidence summary + a download button for the evidence ZIP
+    5  gate                    raises when the notebook's own status is FAILED
+
+Notebooks 00-08 are immutable historical snapshots and are never touched here.
+"""
+
+import ast
+import builtins
+import json
+import re
+import sys
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "notebook_src"
+MARIMO_VERSION = "0.26.1"
+NAMES = [
+    "09-data-profiling-and-quality", "10-deduplication-and-privacy",
+    "11-embedding-similarity-and-cuvs", "12-ai-training-dataset-preparation",
+    "13-atalla-sdk-end-to-end", "14-firebase-artifact-integration",
+    "15-release-evidence-export",
+]
+RAPIDS_NOTE = """\
+
+> **GPU first cell (opt-in).** Nothing GPU-related runs unless you set `ATALLA_ENABLE_GPU=1` (or
+> `ATALLA_ENGINE=gpu`) once before opening the notebook, and never when `ATALLA_CPU_ONLY=1`. With the opt-in,
+> the first cell checks `nvidia-smi`, builds an isolated venv in the system temp folder, installs the CUDA 13
+> RAPIDS 26.08 wheels from a **hash-pinned** resolution, runs the seven probes (cuPy, cuDF, RMM, cuDF-Polars,
+> Dask-cuDF, cuML, cuGraph) and exposes the interpreter as `rapids_python`. The Atalla CPU checks run in this
+> notebook's interpreter; GPU work runs in that separate interpreter. The reference script it is based on is
+> `notebook_src/rapids_first_cell_reference.py`. Everything is lost when the session ends: download the
+> evidence ZIPs from the last cell before closing it.
+"""
+CPU_NOTE = """\
+
+> **CPU only.** This notebook installs nothing and starts no GPU process. Everything is lost when the session
+> ends: download the evidence ZIP from the last cell before closing it.
+"""
+EXIT_CLASS = '''class NotebookExit(RuntimeError):
+    """marimo-safe replacement for SystemExit; an int first argument is the intended exit code."""
+'''
+
+
+# --- helpers ---------------------------------------------------------------------------------------
+def first_cell_parts() -> tuple[str, str]:
+    text = (SRC / "rapids_first_cell.py").read_text()
+    marker = "RAPIDS_PACKAGES = ["
+    if text.count(marker) != 1:
+        raise SystemExit("rapids_first_cell.py: expected exactly one RAPIDS_PACKAGES list")
+    head, tail = text.split(marker)
+    return head.strip("\n") + "\n", marker + tail.rstrip("\n") + "\n"
+
+
+class Scope(ast.NodeVisitor):
+    """Collect names bound at module level of one cell (function, class and comprehension scopes excluded)."""
+
+    def __init__(self):
+        self.bound: set[str] = set()
+        self.loaded: set[str] = set()
+
+    def visit_FunctionDef(self, node):
+        self.bound.add(node.name)
+        self._deferred(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node):
+        self.bound.add(node.name)
+        for expr in node.bases + [k.value for k in node.keywords] + node.decorator_list:
+            self.visit(expr)
+        self._deferred(node)
+
+    def visit_Lambda(self, node):
+        self._deferred(node)
+
+    def visit_ListComp(self, node):
+        self._deferred(node)
+
+    visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_ListComp
+
+    def _deferred(self, node):
+        inner = Scope()
+        for child in ast.iter_child_nodes(node):
+            inner.visit(child)
+        local = {a.arg for a in ast.walk(node) if isinstance(a, ast.arg)} | inner.bound
+        local |= {t.id for g in ast.walk(node) if isinstance(g, ast.comprehension)
+                  for t in ast.walk(g.target) if isinstance(t, ast.Name)}
+        self.loaded |= inner.loaded - local  # free names of nested scopes may come from the cell params or globals
+
+    def visit_Name(self, node):
+        (self.bound if isinstance(node.ctx, (ast.Store, ast.Del)) else self.loaded).add(node.id)
+
+    def visit_Import(self, node):
+        self.bound.update((a.asname or a.name.split(".")[0]) for a in node.names)
+
+    def visit_ImportFrom(self, node):
+        self.bound.update((a.asname or a.name) for a in node.names)
+
+    def visit_ExceptHandler(self, node):
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+
+def scope_of(code: str) -> Scope:
+    scope = Scope()
+    for statement in ast.parse(code).body:
+        scope.visit(statement)
+    return scope
+
+
+def public(names) -> set[str]:
+    return {n for n in names if not n.startswith("_")}
+
+
+def rewrite_cell_imports(code: str, provided: set[str]) -> str:
+    """Drop imports of names the imports cell already defines (marimo forbids two cells defining a name)."""
+    lines = code.splitlines(keepends=True)
+    edits = []
+    for node in ast.walk(ast.parse(code)):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        keep, changed = [], False
+        for alias in node.names:
+            bound = alias.asname or (alias.name if isinstance(node, ast.ImportFrom) else alias.name.split(".")[0])
+            if bound not in provided:
+                keep.append(alias)
+                continue
+            changed = True
+            if isinstance(node, ast.Import) and "." in alias.name and not alias.asname:
+                # `import importlib.util` still has to run so the submodule attribute exists.
+                keep.append(ast.alias(name=alias.name, asname="_" + alias.name.replace(".", "_")))
+        if not changed:
+            continue
+        indent = " " * node.col_offset
+        if not keep:
+            new = f"{indent}pass  # provided by the imports cell\n"
+        else:
+            rendered = ", ".join(a.name + (f" as {a.asname}" if a.asname else "") for a in keep)
+            new = (f"{indent}import {rendered}\n" if isinstance(node, ast.Import)
+                   else f"{indent}from {node.module} import {rendered}\n")
+        edits.append((node.lineno, node.end_lineno, new))
+    for start, end, new in sorted(edits, reverse=True):
+        lines[start - 1:end] = [new]
+    return "".join(lines)
+
+
+def rewrite_system_exit(code: str) -> str:
+    """raise SystemExit(...) -> raise NotebookExit(...): SystemExit is not safe inside a marimo cell."""
+    lines = code.splitlines(keepends=True)
+    for node in sorted((n for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Raise)),
+                       key=lambda n: -n.lineno):
+        call = node.exc
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "SystemExit":
+            line = lines[call.func.lineno - 1]
+            start = call.func.col_offset
+            lines[call.func.lineno - 1] = line[:start] + "NotebookExit" + line[start + len("SystemExit"):]
+    return "".join(lines)
+
+
+def indent(code: str) -> str:
+    return textwrap.indent(code, "    ", lambda line: bool(line.strip()))
+
+
+def cell(params, code: str, returns=()) -> str:
+    body = indent(code.rstrip("\n") + "\n")
+    if returns:
+        body += "    return (" + ", ".join(sorted(returns)) + ("," if len(returns) == 1 else "") + ")\n"
+    return f"@app.cell\ndef _({', '.join(params)}):\n{body}\n\n"
+
+
+def split_body(name: str) -> tuple[str, str]:
+    """Return (intro markdown, code) for one notebook: prelude composed into the body, markers removed."""
+    pins = json.loads((SRC / "pins.json").read_text())
+    prelude = (SRC / "prelude.py").read_text().replace("@@SDK_PIN@@", pins["SDK_PIN"])
+    body = (SRC / f"{name}.body.py").read_text()
+    marker = "\n# @@PRELUDE@@\n"
+    if body.count(marker) != 1:
+        raise SystemExit(f"{name}.body.py needs exactly one '# @@PRELUDE@@' line")
+    head, tail = body.split(marker)
+    lines = head.splitlines()
+    if not lines or lines[0] != "# %% [markdown]":
+        raise SystemExit(f"{name}.body.py must start with a '# %% [markdown]' intro block")
+    intro = []
+    for line in lines[1:]:
+        if line.startswith("# %%"):
+            break
+        intro.append(re.sub(r"^# ?", "", line))
+    rest = [l for l in lines[1 + len(intro):]]
+    code = "\n".join(rest) + "\n\n" + prelude + "\n" + tail
+    code = "\n".join(l for l in code.splitlines() if not l.startswith("# %%")) + "\n"
+    code = re.sub(r"\n{4,}", "\n\n\n", code).strip("\n") + "\n"
+    return "\n".join(intro).strip() + "\n", code
+
+
+def md_literal(text: str) -> str:
+    return 'mo.md(\n        r"""\n' + textwrap.indent(text.rstrip("\n"), "        ") + '\n        """\n    )'
+
+
+# --- rendering ---------------------------------------------------------------------------------------
+GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "13-atalla-sdk-end-to-end"}  # these carry the RAPIDS first cell
+GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py"}  # extra GPU cell after the Atalla cell
+
+
+def imports_cell_code() -> str:
+    """The import block of the founder's reference cell, verbatim (everything before RAPIDS_PACKAGES)."""
+    text = (SRC / "rapids_first_cell_reference.py").read_text()
+    marker = "RAPIDS_PACKAGES = ["
+    if text.count(marker) != 1:
+        raise SystemExit("rapids_first_cell_reference.py: expected exactly one RAPIDS_PACKAGES list")
+    return text.split(marker)[0].strip("\n") + "\n"
+
+
+def view_code(has_gpu_stage: bool) -> str:
+    gpu = ""
+    if has_gpu_stage:
+        gpu = """
+_gpu_zip = OUT / "rapids-integration" / "rapids-integration-evidence.zip"
+_parts = [mo.md(f"**RAPIDS first cell:** {rapids_state['status']} (profile {RAPIDS_PROFILE}); "
+                f"**GPU stage:** {gpu_stage['status']}" + (f" - {gpu_stage['reason']}" if gpu_stage.get("reason") else ""))]
+if _gpu_zip.is_file():
+    _parts.append(mo.download(data=_gpu_zip.read_bytes(), filename=_gpu_zip.name, mimetype="application/zip",
+                              label="Download GPU integration evidence ZIP"))
+"""
+    else:
+        gpu = "\n_parts = []\n"
+    return f'''_zip = OUT / f"{{NOTEBOOK}}-evidence.zip"
+_data = ev.data
+_headline = (
+    f"**{{NOTEBOOK}}: {{_data['status']}}** | checks {{_data['counts']['passed']}}/{{_data['counts']['checks']}}"
+    f" | skipped {{_data['counts']['skipped']}} | GPU used: {{_data['gpu']}}"
+)
+_limits = "\\n".join(f"- {{_text}}" for _text in _data["limits"]) or "- none recorded"
+_failed = ", ".join(ev.failed_checks()) or "none"{gpu}
+mo.vstack([
+    mo.callout(mo.md(_headline + f"\\n\\nScope: {{_data['scope']}}\\n\\nFailed checks: {{_failed}}\\n\\nLimits:\\n{{_limits}}"),
+               kind="success" if _data["status"] != "FAILED" else "danger"),
+    *_parts,
+    mo.download(data=_zip.read_bytes(), filename=_zip.name, mimetype="application/zip",
+                label="Download evidence ZIP (lost when the session ends)"),
+])'''
+
+
+def render(name: str) -> str:
+    imports_code = imports_cell_code()
+    intro, body = split_body(name)
+    if '"""' in intro:
+        raise SystemExit(f"{name}: intro contains a triple quote")
+    gpu = name in GPU_NOTEBOOKS
+    stage_file = GPU_STAGE.get(name)
+    provided = public(scope_of(imports_code).bound)
+    body = rewrite_system_exit(rewrite_cell_imports(body, provided))
+    body = EXIT_CLASS + "\n\n" + body
+    cells = {"imports": imports_code, "body": body}  # ordered below
+    if gpu:
+        cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
+    if stage_file:
+        stage = (SRC / stage_file).read_text()
+        child = (SRC / "gpu_stage_09_child.py").read_text()
+        if "'''" in child or "\\" in child.replace("\\n", "").replace("\\\\", "") and False:
+            raise SystemExit("gpu child contains a triple quote")
+        stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
+        cells["stage"] = stage
+    cells["view"] = view_code(bool(stage_file))
+    cells["gate"] = ('if ev.data["status"] == "FAILED":\n'
+                     '    raise RuntimeError("notebook status FAILED; see the evidence cell above: " + ", ".join(ev.failed_checks()))')
+    order = [k for k in ("imports", "bootstrap", "body", "stage", "view", "gate") if k in cells]
+    scopes = {k: scope_of(cells[k]) for k in order}
+    defined = {k: public(scopes[k].bound) for k in order}
+    defined["title"] = {"mo"}
+    seen: dict[str, str] = {}
+    for key in ["title"] + order:
+        for n in defined[key]:
+            if n in seen:
+                raise SystemExit(f"{name}: {n!r} is defined by both the {seen[n]} and {key} cells")
+            seen[n] = key
+    out = ['import marimo\n\n__generated_with = "%s"\napp = marimo.App(width="medium", auto_download=["html"])\n\n\n' % MARIMO_VERSION]
+    out.append("@app.cell(hide_code=True)\ndef _():\n    import marimo as mo\n\n    " + md_literal(intro + (RAPIDS_NOTE if gpu else CPU_NOTE))
+               + "\n    return (mo,)\n\n\n")
+    for key in order:
+        scope = scopes[key]
+        params = sorted(n for n in scope.loaded if n in seen and seen[n] != key)
+        later = set()
+        for other in order:
+            if other != key:
+                later |= {n for n in scopes[other].loaded if n in defined[key]}
+        unresolved = {n for n in scope.loaded if n not in scope.bound and n not in seen
+                      and not hasattr(builtins, n) and n != "__file__"}
+        if unresolved:
+            raise SystemExit(f"{name}: undefined names in the {key} cell: {sorted(unresolved)}")
+        out.append(cell(params, cells[key], returns=later))
+    out.append('if __name__ == "__main__":\n    app.run()\n')
+    return "".join(out)
+
+
+def main(argv: list[str]) -> int:
+    stale = []
+    for name in [a for a in argv if not a.startswith("--")] or NAMES:
+        text = render(name)
+        target = ROOT / f"{name}.py"
+        if "--check" in argv:
+            if not target.exists() or target.read_text() != text:
+                stale.append(name)
+        else:
+            target.write_text(text)
+    if stale:
+        print("stale notebooks (run scripts/build_marimo_notebooks.py):", *stale, sep="\n  ")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

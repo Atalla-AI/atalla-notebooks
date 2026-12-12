@@ -57,8 +57,8 @@ def build() -> dict:
                           "remaining_validation": "re-run in molab if its claim is needed again"})
     for name, (mode, expectation, note) in PLAIN.items():
         file = ROOT / f"{name}.py"
-        notebooks.append({"file": file.name, "sha256": sha(file), "format": "plain-python-3.13",
-                          "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py", "immutable": False,
+        notebooks.append({"file": file.name, "sha256": sha(file), "format": "marimo-app",
+                          "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py", "immutable": False,
                           "expected_mode": mode, "expected_status": expectation, "notes": note,
                           "sdk_pin": SDK_PIN, "remaining_validation":
                           "GPU path pending a founder-run molab session" if "gpu" in mode else "none beyond CI"})

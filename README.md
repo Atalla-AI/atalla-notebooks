@@ -66,7 +66,9 @@ system Python.
 | Variable | Meaning |
 | --- | --- |
 | `ATALLA_OUTPUT_DIR` | where `<notebook>/evidence.json`, `<notebook>-evidence.zip` and exports go (default `./atalla-output`) |
-| `ATALLA_ALLOW_INSTALL=1`, `ATALLA_SDK_REF` | opt-in pinned SDK install |
+| `ATALLA_ALLOW_INSTALL=1`, `ATALLA_SDK_REF` | opt-in pinned SDK install. `ATALLA_SDK_REF` must be exactly 40 hex characters; anything else is refused (`SDK_REF_INVALID`) before the SDK is accepted or pip runs. A set override also requires the installed SDK to be a VCS install of that exact commit |
+| `ATALLA_STRICT_PROVENANCE=1` | require a commit-verified SDK even without an override |
+| `ATALLA_REQUIRE_SDK=1` | tests only: a missing SDK fails the positive tests instead of skipping them (CI sets it) |
 | `ATALLA_ENGINE=gpu` (13), `ATALLA_ENABLE_GPU=1` (11) | explicit GPU phases, molab only |
 | `ATALLA_HANDOFF_PATH`, `ATALLA_WORKSPACE_ID` (14); `ATALLA_FIREBASE_*` | registration payload and optional loopback emulator |
 | `ATALLA_EVIDENCE_PATHS`, `ATALLA_EXPECTED_SDK_COMMIT`, `ATALLA_EXPECTED_CUDA_COMMIT`, `ATALLA_NATIVE_PROVENANCE` (15) | evidence inputs and identity pins |
@@ -86,3 +88,16 @@ here runs a GPU operation or installs a package. `marimo check` is not used on 0
 Follow the [molab restrictions](https://marimo.io/pages/molab/restrictions): interactive use only; no remote
 control, tunnels, services or unattended jobs. Paste a notebook, run it yourself, download the evidence.
 Native binaries are tracked in [atalla-cuda](https://github.com/Atalla-AI/atalla-cuda) and are experimental.
+
+## How the SDK is verified (09-13)
+
+Before any SDK code runs, the notebook locates `atalla` without importing it, matches that file against the installed
+`atalla-ai` distribution's `RECORD` (path and file hashes), and only then imports it and checks the real API and version.
+Failures stop with exit code 2, status `DEPENDENCY_BLOCKED`, and one stable code: `SDK_NOT_IMPORTABLE`,
+`SDK_METADATA_MISSING`, `SDK_SHADOWED`, `SDK_IMPORT_FAILED`, `SDK_API_MISMATCH`, `SDK_VERSION_MISMATCH`,
+`SDK_REF_INVALID`, `SDK_PROVENANCE_MISMATCH`, `SDK_PROVENANCE_UNKNOWN`, `SDK_INSTALL_FAILED`.
+Evidence records `sdk.provenance` levels (`api_compatible`, `version_verified`, `origin_verified`, `record_verified`,
+`commit_verified`, `artifact_verified`). A wheel runs in compatibility mode but is **never** `commit_verified`;
+`artifact_verified` is always false because no approved build record exists. These checks show local consistency,
+not authenticity. Notebook 15 reports `SDK_PROVENANCE_VERIFIED` or `SDK_PROVENANCE_UNVERIFIED` separately from
+`CPU_ALPHA_READY`; evidence that predates this field counts as unverified. Editable installs are not supported.

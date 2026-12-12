@@ -117,7 +117,7 @@
     },
     {
       "file": "09-data-profiling-and-quality.py",
-      "sha256": "a2f4d377a3adeea4079b0c10c74b65ddbfd1c37db67fcf951f284fd38ab52ce2",
+      "sha256": "871333313171021a34590efe97e868585c2208f14666b726622ee09c772d3857",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,
@@ -129,7 +129,7 @@
     },
     {
       "file": "10-deduplication-and-privacy.py",
-      "sha256": "51eba9054e24b3fdc94f204dcef3751ab59f367dc6b477217a9f4664dd0cf089",
+      "sha256": "b0dc5c05e9af04b0e0941ecc00fc03eddad695a09523ee1dd599d09f80baa29b",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,
@@ -141,7 +141,7 @@
     },
     {
       "file": "11-embedding-similarity-and-cuvs.py",
-      "sha256": "e633fadd28b8039994ee8cdfd731452ea66015d1392a9f151654465b3ecd3304",
+      "sha256": "612ce3e43d04f21fe1e4c4a8ef314367a99517e1622c710e6a00ef6677836605",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,
@@ -153,7 +153,7 @@
     },
     {
       "file": "12-ai-training-dataset-preparation.py",
-      "sha256": "8a63115f82444e2a963ebe0a60a8b7679e92e010dbfa167cd20c34b650788306",
+      "sha256": "e4b8621523acb945f691a6d96c874cb3147830e954fb0725972929c310ec6c60",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,
@@ -165,7 +165,7 @@
     },
     {
       "file": "13-atalla-sdk-end-to-end.py",
-      "sha256": "0c10d366ae170bed70424db6f4bd58c3f4101600c3c4338beab7b0f20a8bb67b",
+      "sha256": "980b8c3cb75c74c52b1168b7f88dce31e532efc0d90ff121ed1163799080dbdf",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,
@@ -177,7 +177,7 @@
     },
     {
       "file": "14-firebase-artifact-integration.py",
-      "sha256": "05822383d554594f69aac3797f21392f8fe4ba06517992dd4d2054520d7b336d",
+      "sha256": "ea286b1765ed7c12a12cc8a0683bb50220df33cbf8d4e2d6bc17cbc9b465ec2e",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,
@@ -189,7 +189,7 @@
     },
     {
       "file": "15-release-evidence-export.py",
-      "sha256": "0e64e8ad94e6d2a49bb078aeaa4ebfa8ee62ee3a295cc39b942f69020a927530",
+      "sha256": "5316e31542dc29635d790be2d6580e93908925f733cc38eb0007ec7f6cdb3238",
       "format": "plain-python-3.13",
       "origin": "generated from notebook_src/ by scripts/build_plain_notebooks.py",
       "immutable": false,

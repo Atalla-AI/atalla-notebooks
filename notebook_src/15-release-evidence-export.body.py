@@ -150,6 +150,15 @@ def check_new_format(raw: dict, name: str) -> list[str]:
     sdk = raw.get("sdk")
     if isinstance(sdk, dict) and sdk.get("commit") is not None and not COMMIT.match(str(sdk["commit"])):
         problems.append("sdk commit is not a 40-character hex string")
+    levels = sdk.get("provenance") if isinstance(sdk, dict) else None
+    if isinstance(levels, dict):
+        if levels.get("commit_verified") and not (isinstance(sdk.get("commit"), str) and COMMIT.match(sdk["commit"])
+                                                  and sdk["commit"] == sdk.get("expected_commit")):
+            problems.append("contradiction: commit_verified without a matching recorded commit")
+        if levels.get("artifact_verified"):
+            problems.append("contradiction: artifact_verified cannot be claimed (no approved build record exists)")
+        if bool(sdk.get("release_verified")) != bool(levels.get("commit_verified") and sdk.get("verified")):
+            problems.append("contradiction: release_verified disagrees with the provenance levels")
     return problems
 
 
@@ -225,6 +234,30 @@ def gate_cpu(records, expected_sdk_commit=None):
         reasons.append("13: no hashed manifest artifact")
     if r12 and r12["valid"] and not any(str(a.get("kind", "")).startswith("sft-") for a in r12["raw"].get("artifacts", [])):
         reasons.append("12: no hashed SFT artifacts")
+    return {"passed": not reasons, "reasons": reasons}
+
+
+def gate_provenance(records):
+    """Separate from CPU functionality: was the SDK that ran VERIFIED as the exact reviewed commit?
+
+    A wheel or any API-compatible install runs fine but is never reported as pin-verified. Evidence written
+    before provenance existed (historical or older notebooks) is unverified by definition.
+    Local metadata and RECORD hashes show consistency, not authenticity.
+    """
+    reasons, seen = [], 0
+    for name in CPU_NOTEBOOKS[:2] + CPU_NOTEBOOKS[2:4]:
+        record = records.get(name)
+        if record is None or not record["valid"]:
+            continue
+        sdk = record["raw"].get("sdk")
+        levels = sdk.get("provenance") if isinstance(sdk, dict) else None
+        if not isinstance(levels, dict):
+            reasons.append(f"{name}: evidence has no SDK provenance record (historical or older format)")
+        elif not (sdk.get("release_verified") and levels.get("commit_verified")):
+            reasons.append(f"{name}: SDK is not commit-verified (install kind {sdk.get('install_kind')!r})")
+        seen += 1
+    if not seen:
+        reasons.append("no valid SDK-using notebook evidence to assess")
     return {"passed": not reasons, "reasons": reasons}
 
 
@@ -343,6 +376,7 @@ def evaluate(loaded, expected_sdk=None, expected_cuda=None, provenance=None):
     blockers = driver_mismatch(records)
     gates = {
         "cpu_sdk": gate_cpu(records, expected_sdk),
+        "sdk_provenance": gate_provenance(records),
         "gpu_vector_search": gate_vector(records, blockers),
         "native_sm120": gate_native(records, expected_cuda, provenance),
         "gpu_benchmark": gate_benchmark(records, blockers),
@@ -355,6 +389,7 @@ def evaluate(loaded, expected_sdk=None, expected_cuda=None, provenance=None):
     contradictions = [r for r in records.values() if any("contradiction" in p or "integrity" in p for p in r["problems"])]
     if gates["cpu_sdk"]["passed"]:
         statuses.append("CPU_ALPHA_READY")
+        statuses.append("SDK_PROVENANCE_VERIFIED" if gates["sdk_provenance"]["passed"] else "SDK_PROVENANCE_UNVERIFIED")
     if gates["native_sm120"]["level"] in ("EXPERIMENTAL", "PASS"):
         statuses.append("NATIVE_SM120_EXPERIMENTAL" if gates["native_sm120"]["level"] == "EXPERIMENTAL" else "NATIVE_SM120_GATE_PASSED")
     gpu_ok = gates["gpu_vector_search"]["passed"] and gates["native_sm120"]["level"] == "PASS" and gates["gpu_benchmark"]["passed"]
@@ -375,11 +410,21 @@ def evaluate(loaded, expected_sdk=None, expected_cuda=None, provenance=None):
 
 
 # %%
-def new_evidence(nb, status="PASS", failed=0, sdk=("0.1.0a1", "d" * 40), artifacts=None, extra=None, gpu=False):
+def new_evidence(nb, status="PASS", failed=0, sdk=("0.1.0a1", "d" * 40), artifacts=None, extra=None, gpu=False,
+                 provenance="verified"):
+    """provenance: verified (VCS commit == expected) | wheel (compatible, no commit) | none (older format)."""
     raw = {"schema": EVIDENCE_SCHEMA, "notebook": nb, "status": status, "gpu": gpu,
            "checks": [{"name": "c", "passed": i >= failed, "detail": ""} for i in range(max(failed, 1) + 2)],
            "counts": {"checks": max(failed, 1) + 2, "passed": 3 if failed == 0 else 2, "failed": failed, "skipped": 0},
            "sdk": {"version": sdk[0], "commit": sdk[1]}, "artifacts": artifacts or [], "extra": extra or {}}
+    if provenance != "none":
+        good = provenance == "verified"
+        raw["sdk"] |= {"verified": True, "release_verified": good, "expected_commit": sdk[1] if good else None,
+                       "install_kind": "pinned-vcs-install" if good else "wheel-or-other",
+                       "provenance": {"api_compatible": True, "version_verified": True, "origin_verified": True,
+                                      "record_verified": True, "commit_verified": good, "artifact_verified": False}}
+        if not good:
+            raw["sdk"]["commit"] = None
     raw["counts"]["failed"] = failed
     raw["integrity"] = {"evidence_body_sha256": sha256_bytes(canonical_json({k: v for k, v in raw.items() if k != "integrity"}))}
     return raw
@@ -434,6 +479,29 @@ ev.check("archive facts: GPU_TESTED is never granted", "GPU_TESTED" not in r["st
 r = run_gates(GOOD_CPU_SET)
 ev.check("valid CPU evidence => CPU_ALPHA_READY and still GPU_VALIDATION_INCOMPLETE",
          r["statuses"][:1] == ["CPU_ALPHA_READY"] and "GPU_VALIDATION_INCOMPLETE" in r["statuses"] and "RELEASE_BLOCKED" not in r["statuses"])
+ev.check("commit-verified SDK evidence => SDK_PROVENANCE_VERIFIED", "SDK_PROVENANCE_VERIFIED" in r["statuses"] and r["gates"]["sdk_provenance"]["passed"])
+
+
+def with_provenance(kind):
+    return {name: (new_evidence(name[:-4], "CPU_ONLY" if name.startswith("13") else "PASS", provenance=kind,
+                                artifacts=[{"kind": "manifest" if name.startswith("13") else "sft-train", "sha256": H}])
+                   if name[:2] in {"12", "13"} else new_evidence(name[:-4], provenance=kind))
+            for name in GOOD_CPU_SET}
+
+
+r = run_gates(with_provenance("wheel"))
+ev.check("an API-compatible wheel runs (CPU_ALPHA_READY) but is never reported as pin-verified",
+         "CPU_ALPHA_READY" in r["statuses"] and "SDK_PROVENANCE_UNVERIFIED" in r["statuses"]
+         and "SDK_PROVENANCE_VERIFIED" not in r["statuses"] and not r["gates"]["sdk_provenance"]["passed"])
+r = run_gates(with_provenance("none"))
+ev.check("evidence from before provenance existed is unverified, not a new verified pass",
+         "SDK_PROVENANCE_UNVERIFIED" in r["statuses"] and any("no SDK provenance" in x for x in r["gates"]["sdk_provenance"]["reasons"]))
+forged = new_evidence("09-data-profiling-and-quality")
+forged["sdk"]["commit"] = None  # claims commit_verified but records no commit
+forged["integrity"] = {"evidence_body_sha256": sha256_bytes(canonical_json({k: v for k, v in forged.items() if k != "integrity"}))}
+r = run_gates({**GOOD_CPU_SET, "09-data-profiling-and-quality.zip": forged})
+ev.check("commit_verified without a recorded matching commit is a contradiction and is rejected",
+         r["evidence_seen"]["09-data-profiling-and-quality"]["valid"] is False and not r["gates"]["cpu_sdk"]["passed"])
 
 # 3) everything earned
 full = {**GOOD_CPU_SET, **historical_native(same_hash=True, unvalidated=False), "08.json": gpu_benchmark(True),

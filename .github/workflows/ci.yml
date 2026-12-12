@@ -8,9 +8,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   notebooks:
+    # Positive suite: the pinned SDK is installed and REQUIRED, so a failed install fails the job
+    # instead of silently skipping the integration tests.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1"}
+    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1", ATALLA_REQUIRE_SDK: "1"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -21,4 +23,21 @@ jobs:
           python -m pip install "pytest>=9" numpy "atalla-ai @ git+https://github.com/Atalla-AI/atalla@${pin}"
       - run: python scripts/build_plain_notebooks.py --check
       - run: python scripts/update_manifest.py --check
-      - run: python -m pytest -q tests
+      - run: python -m py_compile [0-1][0-9]-*.py
+      - name: Tests (no skips allowed in this job)
+        shell: bash
+        run: |
+          python -m pytest -q -rs tests 2>&1 | tee pytest.log
+          if grep -Eq "[0-9]+ skipped" pytest.log; then echo "unexpected skips in the positive suite"; exit 1; fi
+
+  notebooks-without-sdk:
+    # Dependency-absent suite: proves the blocked paths without atalla-ai installed. Positive tests skip.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - run: python -m pip install "pytest>=9" numpy
+      - run: python -m pytest -q -rs tests

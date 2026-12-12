@@ -25,7 +25,16 @@ LEGACY = [p for p in FILES if int(p.name[:2]) <= 8]
 PLAIN = [p for p in FILES if int(p.name[:2]) >= 9]
 MANIFEST = json.loads((ROOT / "NOTEBOOK_MANIFEST.json").read_text())
 HAVE_SDK = importlib.util.find_spec("atalla") is not None
-needs_sdk = pytest.mark.skipif(not HAVE_SDK, reason="atalla-ai is not importable in this interpreter")
+# CI sets ATALLA_REQUIRE_SDK=1: a missing SDK then makes the positive tests FAIL instead of skipping silently.
+REQUIRE_SDK = os.environ.get("ATALLA_REQUIRE_SDK") == "1"
+needs_sdk = pytest.mark.skipif(not HAVE_SDK and not REQUIRE_SDK,
+                               reason="atalla-ai is not importable in this interpreter")
+PINNED_SDK = json.loads((ROOT / "notebook_src" / "pins.json").read_text())["SDK_PIN"]
+REAL_PATHS = os.pathsep.join(p for p in sys.path if p and Path(p).is_dir())  # what this interpreter can import
+
+
+def test_sdk_is_present_when_the_positive_suite_is_required():
+    assert HAVE_SDK or not REQUIRE_SDK, "ATALLA_REQUIRE_SDK=1 but atalla-ai is not importable"
 
 
 def sha(path):
@@ -189,9 +198,9 @@ def test_evidence_errors_keep_traceback_private(tmp_path, monkeypatch):
 
 def test_sdk_identity_reports_a_missing_package(tmp_path, monkeypatch):
     p = load_prelude(tmp_path, monkeypatch)
-    monkeypatch.setattr(p["importlib"].util, "find_spec", lambda name, *a, **k: None)
+    monkeypatch.setattr(p["importlib"].machinery.PathFinder, "find_spec", lambda name, *a, **k: None)
     result = p["sdk_identity"]()
-    assert result["ok"] is False and "not importable" in result["problem"]
+    assert result["ok"] is False and result["code"] == "SDK_NOT_IMPORTABLE" and "not importable" in result["problem"]
 
 
 # --- the original notebook-09 failure must not come back --------------------------------------------------
@@ -204,28 +213,74 @@ def run_notebook(name, tmp_path, extra_env=None, pythonpath=None, timeout=600):
                           env=env, timeout=timeout, cwd=tmp_path)
 
 
-@pytest.mark.parametrize("name", ["09-data-profiling-and-quality", "10-deduplication-and-privacy",
-                                  "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end"])
-def test_missing_sdk_is_dependency_blocked_with_a_reproducible_command(name, tmp_path):
-    """Simulates the earlier failure: no `atalla` importable. Must not install, must not crash."""
-    blocker = tmp_path / "blocker"
-    (blocker / "atalla").mkdir(parents=True)  # an unrelated, empty namespace named like the SDK
-    (blocker / "atalla" / "__init__.py").write_text("")
-    done = run_notebook(name, tmp_path, pythonpath=str(blocker))
+def run_isolated(name, tmp_path, paths, extra_env=None, timeout=600):
+    """Run a notebook under `python -S` so ONLY `paths` are importable (no ambient site-packages)."""
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "CUDA_VISIBLE_DEVICES": "",
+           "ATALLA_OUTPUT_DIR": str(tmp_path / "out"), **(extra_env or {})}
+    launcher = ROOT / "tests" / "notebook_launcher.py"
+    return subprocess.run([sys.executable, "-S", str(launcher), paths, str(ROOT / f"{name}.py")],
+                          capture_output=True, text=True, env=env, timeout=timeout, cwd=tmp_path)
+
+
+def blocked_evidence(name, tmp_path):
+    return json.loads((tmp_path / "out" / name / "evidence.json").read_text())
+
+
+SDK_NOTEBOOKS = ["09-data-profiling-and-quality", "10-deduplication-and-privacy",
+                 "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end"]
+
+
+@pytest.mark.parametrize("name", SDK_NOTEBOOKS)
+def test_truly_absent_sdk_is_dependency_blocked_with_a_reproducible_command(name, tmp_path):
+    done = run_isolated(name, tmp_path, "")
     assert done.returncode == 2, done.stdout + done.stderr
-    assert "DEPENDENCY_BLOCKED" in done.stdout
+    assert "DEPENDENCY_BLOCKED [SDK_NOT_IMPORTABLE]" in done.stdout
     assert "pip install --target" in done.stdout and "ATALLA_ALLOW_INSTALL=1" in done.stdout
-    evidence = json.loads((tmp_path / "out" / name / "evidence.json").read_text())
-    assert evidence["status"] == "DEPENDENCY_BLOCKED"
-    assert evidence["errors"][0]["type"] == "DependencyBlocked"
-    assert "metadata is missing" in evidence["errors"][0]["message"]  # similarly named, unrelated package
+    evidence = blocked_evidence(name, tmp_path)
+    assert evidence["status"] == "DEPENDENCY_BLOCKED" and evidence["errors"][0]["type"] == "DependencyBlocked"
+    assert evidence["errors"][0]["code"] == "SDK_NOT_IMPORTABLE" and evidence["sdk"]["verified"] is False
     assert not (tmp_path / "out" / "_sdk").exists(), "nothing may be installed without ATALLA_ALLOW_INSTALL=1"
 
 
-def test_install_requires_a_full_commit_sha(tmp_path):
-    done = run_notebook("09-data-profiling-and-quality", tmp_path, pythonpath=str(tmp_path / "none"),
-                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": "main"})
-    assert done.returncode == 2 and "40-character commit" in done.stdout
+@pytest.mark.parametrize("name", SDK_NOTEBOOKS)
+def test_unrelated_empty_package_without_metadata_is_blocked(name, tmp_path):
+    """Earlier failure mode: an `atalla` that is not the SDK and has no atalla-ai metadata."""
+    blocker = tmp_path / "blocker"
+    (blocker / "atalla").mkdir(parents=True)
+    (blocker / "atalla" / "__init__.py").write_text("")
+    done = run_isolated(name, tmp_path, str(blocker))
+    assert done.returncode == 2 and "DEPENDENCY_BLOCKED" in done.stdout
+    evidence = blocked_evidence(name, tmp_path)
+    assert evidence["errors"][0]["code"] == "SDK_METADATA_MISSING"
+    assert "metadata" in evidence["errors"][0]["message"]
+    assert not (tmp_path / "out" / "_sdk").exists()
+
+
+@needs_sdk
+@pytest.mark.parametrize("name", SDK_NOTEBOOKS)
+def test_fake_package_shadowing_the_installed_sdk_is_blocked_not_imported(name, tmp_path):
+    """The CI failure: the genuine distribution is installed, but an empty `atalla` comes first on the path."""
+    blocker, sentinel = tmp_path / "blocker", tmp_path / "shadow-ran"
+    (blocker / "atalla").mkdir(parents=True)
+    (blocker / "atalla" / "__init__.py").write_text(f"open({str(sentinel)!r}, 'w').write('x')\n")
+    done = run_isolated(name, tmp_path, os.pathsep.join([str(blocker), REAL_PATHS]))
+    assert done.returncode == 2, done.stdout + done.stderr
+    evidence = blocked_evidence(name, tmp_path)
+    assert evidence["status"] == "DEPENDENCY_BLOCKED" and evidence["errors"][0]["code"] == "SDK_SHADOWED"
+    assert not sentinel.exists(), "the shadow module's code must never run"
+    assert not (tmp_path / "out" / "_sdk").exists()
+
+
+@pytest.mark.parametrize("sdk_visible", [False, True])
+@pytest.mark.parametrize("ref", ["main", "abc1234", "", "v0.1.0"])
+def test_install_requires_a_full_commit_sha(tmp_path, ref, sdk_visible):
+    """Validation happens before the SDK is accepted and before any install, with or without an installed SDK."""
+    if sdk_visible and not (HAVE_SDK or REQUIRE_SDK):
+        pytest.skip("atalla-ai is not importable in this interpreter")
+    done = run_isolated("09-data-profiling-and-quality", tmp_path, REAL_PATHS if sdk_visible else "",
+                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": ref})
+    assert done.returncode == 2 and "40-character" in done.stdout, done.stdout + done.stderr
+    assert blocked_evidence("09-data-profiling-and-quality", tmp_path)["errors"][0]["code"] == "SDK_REF_INVALID"
     assert not (tmp_path / "out" / "_sdk").exists()
 
 
@@ -237,6 +292,7 @@ def test_plain_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
                 "13-atalla-sdk-end-to-end": {"CPU_ONLY"}, "14-firebase-artifact-integration": {"PAYLOAD_READY"},
                 "15-release-evidence-export": {"PASS"}}
     pythonpath = os.pathsep.join(sys.path[1:])
+    evidence_sdk_commit_verified = None
     for name, allowed in expected.items():
         done = run_notebook(name, tmp_path, pythonpath=pythonpath)
         assert done.returncode == 0, f"{name}\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}"
@@ -245,14 +301,24 @@ def test_plain_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
         assert evidence["counts"]["failed"] == 0 and evidence["counts"]["checks"] >= 10
         assert evidence["gpu"] is False
         if name[:2] in {"09", "10", "11", "12", "13"}:  # 14 (real hand-off) and 15 never import the SDK
-            assert evidence["sdk"]["verified"] is True and evidence["sdk"]["distribution"] == "atalla-ai"
+            sdk = evidence["sdk"]
+            assert sdk["verified"] is True and sdk["distribution"] == "atalla-ai"
+            levels = sdk["provenance"]
+            assert levels["api_compatible"] and levels["version_verified"] and levels["origin_verified"]
+            assert levels["record_verified"] and levels["artifact_verified"] is False
+            # only a VCS install of exactly the pinned commit counts as commit-verified (a wheel does not)
+            assert levels["commit_verified"] == (sdk["commit"] == PINNED_SDK)
+            assert sdk["release_verified"] == levels["commit_verified"]
+            evidence_sdk_commit_verified = levels["commit_verified"]
         else:
             assert evidence["sdk"] is None
         with zipfile.ZipFile(tmp_path / "out" / name / f"{name}-evidence.zip") as bundle:
             assert "evidence.json" in bundle.namelist()
             assert not any(n.endswith((".parquet", ".csv")) or n.startswith("sft-") for n in bundle.namelist())
     release = json.loads((tmp_path / "out" / "15-release-evidence-export" / "evidence.json").read_text())
-    assert release["extra"]["release_statuses"] == ["CPU_ALPHA_READY", "GPU_VALIDATION_INCOMPLETE"]
+    commit_verified = evidence_sdk_commit_verified
+    provenance = "SDK_PROVENANCE_VERIFIED" if commit_verified else "SDK_PROVENANCE_UNVERIFIED"
+    assert release["extra"]["release_statuses"] == ["CPU_ALPHA_READY", provenance, "GPU_VALIDATION_INCOMPLETE"]
     assert release["extra"]["gates"]["cpu_sdk"] is True and release["extra"]["gates"]["gpu_benchmark"] is False
     published = "".join((tmp_path / "out" / n / "evidence.json").read_text() for n in expected)
     for leak in (str(tmp_path), "@example.org", "http://", "https://"):

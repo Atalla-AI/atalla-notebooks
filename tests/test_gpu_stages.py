@@ -45,6 +45,26 @@ if op == "dedupe_exact":
     if MODE == "wrong_dedupe":
         keep = pl.Series([True] * frame.height)
     out(pl.DataFrame({{"keep": keep}}), "mask.parquet")
+elif op == "filter":
+    out(pl.DataFrame({{"keep": frame[params["column"]] > params["value"]}}), "mask.parquet")
+elif op == "aggregate":
+    exprs = [(pl.len() if a["function"] == "count" else getattr(pl.col(a["column"]), a["function"])()).alias(a["alias"]) for a in params["aggregations"]]
+    res = frame.group_by(params["group_by"], maintain_order=True).agg(exprs)
+    out(res.with_columns([pl.col(c).cast(pl.Int64) for c in res.columns if c not in params["group_by"]]), "result.parquet")
+elif op == "probe":
+    pass
+elif op.startswith("diag_"):
+    col = params.get("column")
+    if op in ("diag_cudf_polars", "diag_dask_cudf"):
+        response["result"] = {{"counts": {{str(k): int(v) for k, v in frame.group_by(col).len().rows()}}}}
+    elif op == "diag_rmm":
+        response["result"] = {{"allocated_bytes": params["bytes"]}}
+    elif op == "diag_cuml_kmeans":
+        response["result"] = {{"cluster_sizes": [frame.height - 2, 1, 1][: params["clusters"]], "centers": [0.0] * params["clusters"]}}
+    elif op == "diag_cugraph_pagerank":
+        response["result"] = {{"vertices": len(set(frame["src"].to_list()) | set(frame["dst"].to_list())), "mass": 1.0}}
+    if MODE == "diag_broken" and op == "diag_rmm":
+        response["result"] = {{"allocated_bytes": 1}}
 elif op == "jaccard_pairs":
     sets = {{r: set(h) for r, h in frame.group_by("row").agg(pl.col("h")).iter_rows()}}
     res = []
@@ -164,3 +184,39 @@ def test_the_stage_files_have_no_dangerous_constructs():
     for name in ("gpu_stage_common.py", "gpu_stage_10.py", "gpu_stage_11.py", "gpu_stage_12.py"):
         text = (SRC / name).read_text()
         assert not re.search(r"\bsubprocess\b|os\.system|pip install|\binput\(", text), name
+
+
+def test_stage_16_diagnostics_pass_and_a_wrong_diagnostic_fails(tmp_path, monkeypatch):
+    import polars as pl
+
+    frame = pl.DataFrame({"g": [i % 5 for i in range(600)], "x": [float(i % 7) for i in range(600)]})
+    edges = pl.DataFrame({"src": pl.Series([0, 1, 2, 3, 4, 0, 2], dtype=pl.Int32), "dst": pl.Series([1, 2, 3, 4, 0, 2, 4], dtype=pl.Int32)})
+    body = {"diag_frame": frame, "diag_edges": edges, "diag_rows": 600, "diag_vertices": 5,
+            "diag_expected_counts": {str(k): int(v) for k, v in frame.group_by("g").len().rows()}}
+    stage, doc = run_stage("gpu_stage_16.py", tmp_path, monkeypatch, body)
+    assert doc["status"] == "GPU_INTEGRATION_PASS" and doc["validation_kind"] == "diagnostic", doc
+    assert {o["op"] for o in doc["operations"]} == {"diag_cudf_polars", "diag_dask_cudf", "diag_rmm", "diag_cuml_kmeans", "diag_cugraph_pagerank"}
+    assert {o["actual_backend"] for o in doc["operations"]} == {"rapids-diagnostic-gpu"}
+    stage, doc = run_stage("gpu_stage_16.py", tmp_path / "bad", monkeypatch, body, mode="diag_broken") if (tmp_path / "bad").mkdir() is None else (None, None)
+    assert doc["status"] == "GPU_INTEGRATION_FAILED"
+
+
+def test_stage_18_records_timings_only_for_results_that_match_the_cpu(tmp_path, monkeypatch):
+    import polars as pl
+    import statistics
+    import time
+
+    from atalla.transforms import tabular
+
+    frame = pl.DataFrame({"key": [i % 40 for i in range(400)], "grp": [i % 4 for i in range(400)], "value": [(i * 7) % 21 - 10 for i in range(400)]})
+    aggs = [{"function": "count"}, {"function": "sum", "column": "value"}, {"function": "max", "column": "value"}]
+    cpu = {"filter": tabular.filter_rows(frame, "value", "gt", 0), "dedupe_exact": tabular.dedupe_exact(frame, ["key"]),
+           "aggregate": tabular.aggregate(frame, ["grp"], aggs)}
+    summarize = lambda s: {"median_s": statistics.median(s), "p95_s": max(s), "min_s": min(s), "runs": len(s)}
+    body = {"BENCH_ROWS": 400, "BENCH_REPS": 3, "cpu_timings": {k: summarize([0.1, 0.1, 0.1]) for k in cpu}, "cpu_results": cpu, "bench_frame": frame,
+            "BENCH_AGGREGATIONS": aggs, "summarize": summarize, "time": time, "statistics": statistics, "ev": Evidence("CPU_ONLY")}
+    stage, doc = run_stage("gpu_stage_18.py", tmp_path, monkeypatch, body)
+    assert doc["status"] == "GPU_INTEGRATION_PASS" and doc["validation_kind"] == "benchmark", doc
+    timings = doc["benchmark"]["gpu_end_to_end"]
+    assert set(timings) == {"filter", "dedupe_exact", "aggregate"} and all(v["result_equals_cpu"] and v["runs"] == 3 for v in timings.values())
+    assert "faster" not in json.dumps(doc).lower() and "speedup" not in json.dumps(doc["benchmark"]).lower().replace("no speed claim", "")

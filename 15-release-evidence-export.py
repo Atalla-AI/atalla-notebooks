@@ -689,6 +689,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         "10": "10-deduplication-and-privacy", "11": "11-embedding-similarity-and-cuvs",
         "12": "12-ai-training-dataset-preparation", "13": "13-atalla-sdk-end-to-end",
         "14": "14-firebase-artifact-integration", "15": "15-release-evidence-export",
+        "16": "16-rapids-preflight", "17": "17-duckdb-marimo-sql", "18": "18-gpu-benchmark", "19": "19-sm120-same-binary",
     }
     NEW_FORMAT = {name for number, name in NOTEBOOK_NAMES.items() if int(number) >= 9}
     CPU_NOTEBOOKS = ("09-data-profiling-and-quality", "10-deduplication-and-privacy",
@@ -824,9 +825,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
 
     # --- RAPIDS integration evidence (atalla.rapids-integration/N) ------------------------------------------------
     INTEGRATION_FAMILY = re.compile(r"^atalla\.rapids-integration/(\d+)$")
-    INTEGRATION_KINDS = {"standalone_rapids", "sdk_worker", "cuvs", "benchmark", "native_cuda"}
+    INTEGRATION_KINDS = {"standalone_rapids", "sdk_worker", "cuvs", "diagnostic", "benchmark", "native_cuda"}
     INTEGRATION_STATUSES = {"GPU_NOT_RUN", "GPU_UNAVAILABLE", "GPU_INTEGRATION_PASS", "GPU_INTEGRATION_FAILED"}
-    GPU_BACKENDS = {"rapids-worker-gpu", "cudf-gpu", "cupy-gpu", "cuvs-gpu"}
+    GPU_BACKENDS = {"rapids-worker-gpu", "cudf-gpu", "cupy-gpu", "cuvs-gpu", "rapids-diagnostic-gpu"}
 
 
     def integration_kinds(raw: dict) -> set:
@@ -883,7 +884,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
                 problems.append("contradiction: GPU_INTEGRATION_PASS without any check")
             if not SHA.match(str(raw.get("cpu_evidence_sha256", ""))):
                 problems.append("GPU_INTEGRATION_PASS is not linked to CPU evidence (cpu_evidence_sha256)")
-            if version >= 2 and kinds & {"sdk_worker", "cuvs"}:
+            if version >= 2 and kinds & {"sdk_worker", "cuvs", "diagnostic", "benchmark"}:
                 if not SHA.match(str(raw.get("worker_source_sha256", ""))):
                     problems.append("an SDK-worker pass must record worker_source_sha256")
                 if not operations:

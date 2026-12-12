@@ -4,7 +4,7 @@
   "sdk": {
     "distribution": "atalla-ai",
     "repository": "Atalla-AI/atalla",
-    "pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7"
+    "pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64"
   },
   "notebooks": [
     {
@@ -117,86 +117,86 @@
     },
     {
       "file": "09-data-profiling-and-quality.py",
-      "sha256": "c98a225b7fd9594b1d940609edeffdd0c02e6ae401cf1bc17909f582b3e6f0e3",
+      "sha256": "9fa3f3d61258c708437f03db39b9233a6a0020c9fd716056e56ed701fd0abf24",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu",
       "expected_status": "CPU PASS expected",
       "notes": "assess() on synthetic tickets vs Polars/DuckDB",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "none beyond CI"
     },
     {
       "file": "10-deduplication-and-privacy.py",
-      "sha256": "812877191d001e90bbf58f70fd69d6981efe10353a64f22d684fadfade51f3a0",
+      "sha256": "d1191e5653e2bf43d86bdeaa65ff47cc6dbdcd6b2a68d7ddac0c6d5eb2e7eb2b",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu",
       "expected_status": "CPU PASS expected",
       "notes": "exact/near dedup and PII candidates vs references",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "none beyond CI"
     },
     {
       "file": "11-embedding-similarity-and-cuvs.py",
-      "sha256": "5f02f237b135f3a4e4fd3a7954ce37c627b2fad32d31d2d75c590e9fd3d08fa8",
+      "sha256": "c1cd05eafdf23bcc27a959f46ff91a21ad5d5a81edebd1292b3e953bd3622a32",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu+optional-gpu",
       "expected_status": "CPU_ONLY expected; GPU_VALIDATED only from a molab run",
       "notes": "cuVS path never run on a GPU yet",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "GPU path pending a founder-run molab session"
     },
     {
       "file": "12-ai-training-dataset-preparation.py",
-      "sha256": "82c28adfe688096df78cc66e4f2cda74355b3c944ce2fe410f077018076b8c30",
+      "sha256": "f5c4ab45758ea377a437749c784d787dcc6848ae870520c91d28ad0541396081",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu",
       "expected_status": "CPU PASS expected",
       "notes": "SFT/chat JSONL, split, RAG chunks",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "none beyond CI"
     },
     {
       "file": "13-atalla-sdk-end-to-end.py",
-      "sha256": "2826c6038d66c3639f17ed863f815fe6aa0e63680d1f8a0d1838f41cacc18420",
+      "sha256": "e1898dc67436e2b6383deacfbd42bd6d035bdb620adcaf8d9e1b8bc3de15a9bf",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu+optional-gpu",
       "expected_status": "CPU_ONLY expected; GPU_VALIDATED only from a molab run with ATALLA_ENGINE=gpu",
       "notes": "cuDF phase never run on a GPU yet",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "GPU path pending a founder-run molab session"
     },
     {
       "file": "14-firebase-artifact-integration.py",
-      "sha256": "bd44bd8b53581bccb8030a9706889fb189796c494d4442541b86949a0ffae4f0",
+      "sha256": "afe71f30af536c8935be23c5ee16297d6f945c505779bbb29afd188e4489af7d",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu",
       "expected_status": "PAYLOAD_READY (offline); EMULATOR_VALIDATED only with local emulators",
       "notes": "",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "none beyond CI"
     },
     {
       "file": "15-release-evidence-export.py",
-      "sha256": "c3d7cbcf2223bd3e05fc50b191403b6aa8308ab4c100a847d5f8add6e32809a5",
+      "sha256": "4b8b30bdbe763c13ec0841dabfdbdd286ab0b2b7c26382a732f37f09f3211e48",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
       "expected_mode": "cpu",
       "expected_status": "PASS (gate self-tests); release verdict in evidence",
       "notes": "",
-      "sdk_pin": "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7",
+      "sdk_pin": "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64",
       "remaining_validation": "none beyond CI"
     }
   ]

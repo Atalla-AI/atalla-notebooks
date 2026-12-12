@@ -22,8 +22,14 @@ def _():
           runtime newer than the driver), `GPU_VALIDATED` (real search matched the reference), `FAILED`.
         * The vectors are synthetic numbers. This says nothing about the quality of language embeddings.
 
-        > **CPU only.** This notebook installs nothing and starts no GPU process. Everything is lost when the session
-        > ends: download the evidence ZIP from the last cell before closing it.
+        > **GPU first cell (opt-in).** Nothing GPU-related runs unless you set `ATALLA_ENABLE_GPU=1` (or
+        > `ATALLA_ENGINE=gpu`) once before opening the notebook, and never when `ATALLA_CPU_ONLY=1`. With the opt-in,
+        > the first cell checks `nvidia-smi`, builds an isolated venv in the system temp folder, installs the CUDA 13
+        > RAPIDS 26.08 wheels from a **hash-pinned** resolution, runs the seven probes (cuPy, cuDF, RMM, cuDF-Polars,
+        > Dask-cuDF, cuML, cuGraph) and exposes the interpreter as `rapids_python`. The Atalla CPU checks run in this
+        > notebook's interpreter; GPU work runs in that separate interpreter. The reference script it is based on is
+        > `notebook_src/rapids_first_cell_reference.py`. Everything is lost when the session ends: download the
+        > evidence ZIPs from the last cell before closing it.
         """
     )
     return (mo,)
@@ -49,7 +55,199 @@ def _():
     import hashlib
     import inspect
     import traceback
-    return (Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, re, shutil, subprocess, sys, traceback, zipfile)
+    return (Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, re, shutil, subprocess, sys, tempfile, traceback, zipfile)
+
+
+@app.cell
+def _(Path, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile):
+    # ---- Atalla shared RAPIDS first cell (ACTIVE). Reference: notebook_src/rapids_first_cell_reference.py ----
+    # Intentional differences from the founder's reference cell (everything else is the same design):
+    #  1. Opt-in. Nothing happens unless ATALLA_ENABLE_GPU=1 or ATALLA_ENGINE=gpu is set once, and never in CPU-only mode.
+    #  2. Preflight: nvidia-smi (name, driver, compute capability) before any venv or install.
+    #  3. The pip dry-run report is turned into a hash-pinned requirements file; the install uses exactly that
+    #     (--require-hashes --no-deps), so the dry run and the install cannot resolve differently.
+    #  4. Observed working direct versions (molab 2026-12-13) are passed as constraints; the requested wildcard
+    #     selectors stay the inputs. A resolution report is evidence of THIS session, not a lock for other sessions.
+    #  5. Bounded timeouts, sanitized logs, a cache identity, revalidated session-local reuse, and a blocked marker so a
+    #     failed GPU environment is never reinstalled in a loop. Extra evidence: rapids-bootstrap.json.
+    #  6. The same seven probes, verbatim, run through the same absolute interpreter, `rapids_python`.
+    RAPIDS_PROFILE = "rapids-26.08-molab-sm120"
+    RAPIDS_PACKAGES = [
+        'cudf-cu13==26.8.*',
+        'rmm-cu13==26.8.*',
+        'cudf-polars-cu13==26.8.*',
+        'dask-cudf-cu13==26.8.*',
+        'cuml-cu13==26.8.*',
+        'cugraph-cu13==26.8.*',
+        'cupy-cuda13x==14.1.1',
+    ]
+    RAPIDS_OBSERVED = {  # direct packages observed working on RTX PRO 6000 Blackwell, driver/runtime 13.2, Python 3.13.11
+        'cudf-cu13': '26.8.1', 'rmm-cu13': '26.8.0', 'cudf-polars-cu13': '26.8.1', 'dask-cudf-cu13': '26.8.1',
+        'cuml-cu13': '26.8.0', 'cugraph-cu13': '26.8.0', 'cupy-cuda13x': '14.1.1',
+    }
+    RAPIDS_PROBES = {
+        'cupy': 'import cupy as c; assert int(c.arange(10).sum()) == 45; c.cuda.runtime.deviceSynchronize()',
+        'cudf': 'import cudf; assert int(cudf.Series([1,2,3]).sum()) == 6',
+        'rmm': 'import rmm; b=rmm.DeviceBuffer(size=1024)',
+        'cudf_polars': 'import polars as p; assert p.LazyFrame({"x":[1,2,3]}).select(p.col("x").sum()).collect(engine=p.GPUEngine(raise_on_fail=True)).item() == 6',
+        'dask_cudf': 'import cudf,dask_cudf; assert int(dask_cudf.from_cudf(cudf.DataFrame({"x":[1,2,3]}),npartitions=2).x.sum().compute()) == 6',
+        'cuml': 'import cupy as c; from cuml.cluster import KMeans; x=c.asarray([[0.,0.],[0.,1.],[9.,9.],[9.,8.]],dtype=c.float32); assert len(KMeans(n_clusters=2,random_state=0).fit_predict(x)) == 4',
+        'cugraph': 'import cudf,cugraph; g=cugraph.Graph(); g.from_cudf_edgelist(cudf.DataFrame({"src":[0,1],"dst":[1,2]}),source="src",destination="dst"); assert len(cugraph.pagerank(g)) == 3',
+    }
+    RAPIDS_INDEX_HOSTS = ("pypi.org", "files.pythonhosted.org", "pypi.nvidia.com")
+    RAPIDS_TIMEOUTS = {"smi": 20, "venv": 300, "resolve": 900, "install": 3600, "check": 300, "probe": 600}
+    rapids_state = {"profile": RAPIDS_PROFILE, "status": "NOT_REQUESTED", "reason": None, "python": None, "dir": None,
+                    "failure_code": None, "reused": False, "gpu": None, "steps": [], "probes": {}, "versions": {},
+                    "lock": None, "started_utc": None, "ended_utc": None}
+    def rapids_clean(text, limit=1500):
+        text = re.sub(r"(?:/home|/Users|/root|/tmp|/var|/marimo|/mnt|/media)[^\s'\"]*", "<path>", str(text or ""))
+        text = re.sub(r"(?i)(token|secret|password|api[_-]?key)[=: ]+\S+", r"\1=<redacted>", text)
+        return text[-limit:]
+
+
+    def rapids_failure_code(text):
+        low = str(text).lower()
+        for needle, code in (("insufficientdriver", "INSUFFICIENT_DRIVER"), ("driver version is insufficient", "INSUFFICIENT_DRIVER"),
+                             ("nvml", "NVML_MISSING"), ("no cuda-capable device", "DEVICE_UNAVAILABLE"),
+                             ("cudaerrornodevice", "DEVICE_UNAVAILABLE"), ("undefined symbol", "ABI_CONFLICT"),
+                             ("no matching distribution", "RESOLVER_FAILURE"), ("resolutionimpossible", "RESOLVER_FAILURE"),
+                             ("could not find a version", "RESOLVER_FAILURE"), ("timeout", "TIMEOUT")):
+            if needle in low:
+                return code
+        return "OPERATION_ERROR"
+
+
+    def rapids_run(label, args, timeout, env=None):
+        """Bounded child process, no shell. Records a sanitized step; never raises for a non-zero exit."""
+        try:
+            done = subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=timeout, env=env, check=False)
+            step = {"label": label, "code": done.returncode, "stderr": rapids_clean(done.stderr), "stdout": rapids_clean(done.stdout, 500)}
+        except subprocess.TimeoutExpired:
+            step, done = {"label": label, "code": None, "stderr": f"timeout after {timeout}s", "stdout": ""}, None
+        except OSError as error:
+            step, done = {"label": label, "code": None, "stderr": f"{type(error).__name__}", "stdout": ""}, None
+        rapids_state["steps"].append(step)
+        return done
+
+
+    def rapids_env():
+        keep = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CUDA_VISIBLE_DEVICES")
+        return {k: os.environ[k] for k in keep if k in os.environ}  # no PYTHONPATH/PIP_*; no LD_LIBRARY_PATH edits
+
+
+    def rapids_block(status, reason, code=None):
+        rapids_state.update(status=status, reason=rapids_clean(reason, 400), failure_code=code)
+        return status
+
+
+    def rapids_bootstrap():
+        """All locals stay inside this function so no generic names leak into other notebook cells."""
+        rapids_python = None
+        rapids_state["started_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        rapids_requested = os.environ.get("ATALLA_ENABLE_GPU") == "1" or os.environ.get("ATALLA_ENGINE", "").lower() == "gpu"
+        rapids_cpu_only = os.environ.get("ATALLA_CPU_ONLY") == "1" or os.environ.get("CUDA_VISIBLE_DEVICES") in ("", "-1")
+        if not rapids_requested:
+            rapids_block("NOT_REQUESTED", "GPU not requested: set ATALLA_ENABLE_GPU=1 once before the first cell to opt in")
+        elif rapids_cpu_only:
+            rapids_block("CPU_ONLY_MODE", "ATALLA_CPU_ONLY=1 or CUDA_VISIBLE_DEVICES is empty; no GPU process is started")
+        elif sys.version_info[:2] != (3, 13):
+            rapids_block("INCOMPATIBLE", "Python 3.13 required")
+        else:
+            smi = rapids_run("nvidia-smi", ["nvidia-smi", "--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"],
+                             RAPIDS_TIMEOUTS["smi"], rapids_env())
+            if smi is None or smi.returncode != 0 or not smi.stdout.strip():
+                rapids_block("GPU_UNAVAILABLE", (smi.stderr if smi else "nvidia-smi unavailable") or "no output",
+                             rapids_failure_code(smi.stderr if smi else "no device"))
+            else:
+                gpu_name, gpu_driver, gpu_cap = [p.strip() for p in smi.stdout.splitlines()[0].split(",")]
+                rapids_state["status"] = "RUNNING"
+                rapids_state["gpu"] = {"name": gpu_name, "driver": gpu_driver, "compute_capability": gpu_cap,
+                                       "profile_tested_on_this_capability": gpu_cap == "12.0"}
+                identity = hashlib.sha256(json.dumps({"profile": RAPIDS_PROFILE, "requested": RAPIDS_PACKAGES, "observed": RAPIDS_OBSERVED,
+                                                      "python": platform.python_version(), "machine": platform.machine(),
+                                                      "capability": gpu_cap, "driver": gpu_driver}, sort_keys=True).encode()).hexdigest()
+                rapids_root = (Path(tempfile.gettempdir()) / f"atalla-rapids-{identity[:16]}").resolve()
+                rapids_state.update(dir=str(rapids_root), identity=identity)
+                rapids_venv_python = rapids_root / "venv" / "bin" / "python"
+                marker_ok, marker_blocked = rapids_root / "verified.json", rapids_root / "blocked.json"
+                if marker_blocked.exists() and os.environ.get("ATALLA_RAPIDS_RETRY") != "1":
+                    blocked = json.loads(marker_blocked.read_text())
+                    rapids_block("BLOCKED", "an earlier install in this session failed its probes; set ATALLA_RAPIDS_RETRY=1 to retry: "
+                                 + blocked.get("reason", ""), blocked.get("failure_code"))
+                else:
+                    if rapids_root.exists() and not (marker_ok.exists() and rapids_venv_python.is_file()):
+                        shutil.rmtree(rapids_root)  # incomplete or retried environment: never reuse it
+                    reuse = marker_ok.exists() and rapids_venv_python.is_file()
+                    rapids_root.mkdir(parents=True, exist_ok=True)
+                    if not reuse:
+                        (rapids_root / "constraints.txt").write_text("".join(f"{n}=={v}\n" for n, v in RAPIDS_OBSERVED.items()))
+                        made = rapids_run("venv", [sys.executable, "-m", "venv", rapids_root / "venv"], RAPIDS_TIMEOUTS["venv"], rapids_env())
+                        pip = [rapids_venv_python, "-m", "pip", "install", "--no-cache-dir", "--extra-index-url", "https://pypi.nvidia.com"]
+                        dry = made and made.returncode == 0 and rapids_run(
+                            "pip dry-run", pip + ["--dry-run", "--report", rapids_root / "resolution.json", "-c", rapids_root / "constraints.txt"]
+                            + RAPIDS_PACKAGES, RAPIDS_TIMEOUTS["resolve"], rapids_env())
+                        lines, bad = [], []
+                        if dry and dry.returncode == 0:
+                            for item in json.loads((rapids_root / "resolution.json").read_text()).get("install", []):
+                                meta, info = item["metadata"], item["download_info"]
+                                digest = (info.get("archive_info", {}).get("hashes") or {}).get("sha256")
+                                host = re.sub(r"^https://([^/]+)/.*$", r"\1", info.get("url", ""))
+                                if not digest or host not in RAPIDS_INDEX_HOSTS or not info["url"].endswith(".whl"):
+                                    bad.append(meta["name"])
+                                lines.append(f'{meta["name"]}=={meta["version"]} --hash=sha256:{digest}\n')
+                        if not lines or bad:
+                            rapids_block("RESOLUTION_UNVERIFIED", f"dry-run failed or has unverifiable artifacts: {bad}",
+                                         rapids_failure_code(" ".join(s["stderr"] for s in rapids_state["steps"][-2:])))
+                        else:
+                            (rapids_root / "requirements-hashed.txt").write_text("".join(sorted(lines)))
+                            rapids_state["lock"] = {"file": "requirements-hashed.txt", "packages": len(lines), "scope": "resolved in this session only",
+                                                    "sha256": hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()}
+                            installed = rapids_run("pip install (hash-pinned)", pip + ["--no-deps", "--require-hashes", "-r",
+                                                   rapids_root / "requirements-hashed.txt"], RAPIDS_TIMEOUTS["install"], rapids_env())
+                            checked = installed and installed.returncode == 0 and rapids_run(
+                                "pip check", [rapids_venv_python, "-m", "pip", "check"], RAPIDS_TIMEOUTS["check"], rapids_env())
+                            if not (installed and installed.returncode == 0 and checked and checked.returncode == 0):
+                                rapids_block("INSTALL_FAILED", " ".join(s["stderr"] for s in rapids_state["steps"][-2:]),
+                                             rapids_failure_code(" ".join(s["stderr"] for s in rapids_state["steps"][-2:])))
+                            else:
+                                with (rapids_root / "requirements-resolved.txt").open("w") as handle:
+                                    subprocess.run([str(rapids_venv_python), "-m", "pip", "freeze"], env=rapids_env(), stdout=handle, check=False, timeout=300)
+                    if rapids_state["status"] == "RUNNING":  # nothing blocked it: probe (also revalidates a reused environment)
+                        rapids_state["reused"] = reuse
+                        for probe_name, probe_code in RAPIDS_PROBES.items():
+                            outcome = rapids_run(f"probe {probe_name}", [rapids_venv_python, "-c", probe_code], RAPIDS_TIMEOUTS["probe"], rapids_env())
+                            rapids_state["probes"][probe_name] = {"ok": bool(outcome and outcome.returncode == 0),
+                                                                  "stderr": rapids_clean(outcome.stderr if outcome else "timeout or start failure", 600)}
+                            print(probe_name, "PASS" if rapids_state["probes"][probe_name]["ok"] else "FAIL", rapids_state["probes"][probe_name]["stderr"][-200:], flush=True)
+                        failed = [n for n, r in rapids_state["probes"].items() if not r["ok"]]
+                        for dist in RAPIDS_OBSERVED:
+                            done_v = rapids_run(f"version {dist}", [rapids_venv_python, "-c", f"import importlib.metadata as m; print(m.version({dist!r}))"], 60, rapids_env())
+                            rapids_state["versions"][dist] = done_v.stdout.strip() if done_v and done_v.returncode == 0 else None
+                        if failed:
+                            code = rapids_failure_code(" ".join(rapids_state["probes"][n]["stderr"] for n in failed))
+                            rapids_block("GPU_VALIDATION_FAILED", f"probes failed: {failed}", code)
+                            marker_blocked.write_text(json.dumps({"reason": rapids_state["reason"], "failure_code": code}))
+                            marker_ok.unlink(missing_ok=True)
+                        else:
+                            rapids_python = str(rapids_venv_python)
+                            rapids_state.update(status="PASS", reason=None, python=rapids_python)
+                            marker_ok.write_text(json.dumps({"identity": identity, "versions": rapids_state["versions"]}))
+        rapids_state["ended_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        rapids_report = None
+        if rapids_state["dir"]:
+            rapids_report = Path(rapids_state["dir"]) / "rapids-bootstrap.json"
+            rapids_report.write_text(json.dumps({"schema": "atalla.rapids-bootstrap/1", **rapids_state}, indent=2, default=str))
+        print("RAPIDS status:", rapids_state["status"], "| profile:", RAPIDS_PROFILE, "| python:", "<venv>" if rapids_python else None)
+        if rapids_state["reason"]:
+            print("reason:", rapids_state["reason"])
+        if rapids_state["dir"]:
+            print("Evidence directory (inside the notebook session):", Path(rapids_state["dir"]).name)
+        return rapids_python
+
+
+    rapids_python = rapids_bootstrap()
+    rapids_report = (Path(rapids_state["dir"]) / "rapids-bootstrap.json") if rapids_state["dir"] else None
+    return (RAPIDS_PROFILE, rapids_python, rapids_report, rapids_state)
 
 
 @app.cell
@@ -88,7 +286,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7"  # immutable commit this notebook set was validated against
+    SDK_PIN = "d6c8e4d1af9055e8b653fdcefba5f479bb73ed64"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -803,107 +1001,145 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         small_order, _, _ = np_topk(base_list[:3], base_list[:2], 10)
         ev.check("k larger than the data returns every vector once", small_order.shape == (2, 3))
 
-    # ## Optional GPU path (subprocess, real compute)
-
-    GPU_SCRIPT = r'''
-    import importlib.metadata as md, importlib.util, inspect, json, sys
-    result = {"stage": "start", "status": "GPU_UNAVAILABLE"}
-    try:
-        if importlib.util.find_spec("cuvs") is None or importlib.util.find_spec("cupy") is None:
-            result["reason"] = "cuvs and/or cupy are not installed in this interpreter"
-        else:
-            import cupy as cp
-            import numpy as np
-            from cuvs.neighbors import brute_force
-            result["stage"] = "imported"
-            for name in ("cuvs", "cupy", "numpy", "libcuvs", "pylibraft", "rmm", "cuda-bindings", "cuda-toolkit"):
-                for candidate in (name, name + "-cu13", name + "-cuda13x"):
-                    try:
-                        result.setdefault("versions", {})[name] = md.version(candidate); break
-                    except md.PackageNotFoundError:
-                        pass
-            result["signatures"] = {"build": str(inspect.signature(brute_force.build)),
-                                    "search": str(inspect.signature(brute_force.search))}
-            data = np.load(sys.argv[1])
-            base, queries, k = data["base"], data["queries"], int(data["k"])
-            result["cuda"] = {"runtime": cp.cuda.runtime.runtimeGetVersion(),
-                              "driver": cp.cuda.runtime.driverGetVersion(),
-                              "compute_capability": cp.cuda.Device().compute_capability}
-            result["stage"] = "device-initialized"
-            base_d, queries_d = cp.asarray(base), cp.asarray(queries)
-            index = brute_force.build(base_d, metric="inner_product")
-            distances, neighbors = brute_force.search(index, queries_d, k)
-            cp.cuda.Stream.null.synchronize()
-            result["stage"] = "searched"
-            result["neighbors"] = cp.asnumpy(cp.asarray(neighbors)).tolist()
-            result["distances"] = cp.asnumpy(cp.asarray(distances)).tolist()
-            result["synchronized"] = True
-            result["status"] = "SEARCHED"
-    except BaseException as exc:
-        result["error_type"] = type(exc).__name__
-        result["error"] = str(exc)[:500]
-        result["status"] = "GPU_UNAVAILABLE" if result["stage"] in ("start", "imported", "device-initialized") else "FAILED"
-    print("RESULT:" + json.dumps(result))
-    '''
-    STATUS = "CPU_ONLY"
-    if not GPU_REQUESTED:
-        ev.skip("cuVS GPU search", "ATALLA_ENABLE_GPU is not 1; run this notebook in molab with a GPU to validate")
-    elif os.environ.get("CUDA_VISIBLE_DEVICES") in {"", "-1"}:
-        ev.skip("cuVS GPU search", "CUDA_VISIBLE_DEVICES hides every GPU")
-        STATUS = "GPU_UNAVAILABLE"
-    elif np is None:
-        ev.skip("cuVS GPU search", "needs NumPy")
-        STATUS = "GPU_UNAVAILABLE"
-    else:
-        ev.data["environment"]["gpu"] = gpu_info()
-        unit = lambda m: (m / np.linalg.norm(m, axis=1, keepdims=True)).astype(np.float32)
-        gpu_base, gpu_queries = unit(np.asarray(base_list, dtype=np.float64)), unit(np.asarray(base_list[:40], dtype=np.float64))
-        npz = WORK / "vectors.npz"
-        np.savez(npz, base=gpu_base, queries=gpu_queries, k=K)
-        script = WORK / "gpu_search.py"
-        script.write_text(GPU_SCRIPT)
-        done = run_command([sys.executable, str(script), str(npz)], timeout=600)
-        line = next((x for x in done["stdout"].splitlines() if x.startswith("RESULT:")), None)
-        remote = json.loads(line[7:]) if line else {"status": "GPU_UNAVAILABLE", "error": done["stderr"][-300:]}
-        ev.data["extra"]["gpu_subprocess"] = {k: v for k, v in remote.items() if k not in ("neighbors", "distances")}
-        if remote["status"] == "SEARCHED":
-            ref_order, ref_scores, ref_sims = np_topk(gpu_base, gpu_queries, K)
-            got = remote["neighbors"]
-            truth_sets = []
-            for qi in range(len(got)):
-                cutoff = ref_scores[qi][-1] - 1e-5  # any index tied with the k-th score is an acceptable neighbor
-                truth_sets.append([j for j in range(len(gpu_base)) if ref_sims[qi, j] >= cutoff])
-            accepted = sum(all(n in truth_sets[qi] for n in row) for qi, row in enumerate(got)) / len(got)
-            recall = recall_at_k(got, [row.tolist() for row in ref_order])
-            gpu_scores = np.asarray(remote["distances"])
-            ev.data["extra"]["gpu_recall_at_k"] = round(recall, 4)
-            ev.check("GPU search ran, synchronized and returned k neighbors per query",
-                     remote.get("synchronized") is True and all(len(r) == K for r in got))
-            ev.check("GPU neighbors are within tolerance of the CPU reference (tie-aware)", accepted >= 0.99, accepted=accepted)
-            ev.check("GPU recall@k against the CPU reference is at least 0.99", recall >= 0.99, recall=recall)
-            ev.check("GPU inner-product scores match the reference scores", float(np.max(np.abs(gpu_scores - ref_scores))) < 1e-3)
-            ev.set_backend("gpu", "cuvs-gpu", gpu=True)
-            STATUS = "GPU_VALIDATED"
-        elif remote["status"] == "FAILED":
-            ev.check("GPU search completes after the device was initialized", False, stage=remote.get("stage"), error=remote.get("error_type"))
-        else:
-            ev.note("cuVS GPU search unavailable: " + str(remote.get("reason") or remote.get("error")))
-            STATUS = "GPU_UNAVAILABLE"
-
     # ## Evidence
 
     ev.limit("Synthetic numeric vectors: no claim about real language-embedding quality.")
     ev.limit("Cosine similarity via inner product on unit vectors; the SDK's CPU path is quadratic and capped at 5000 rows.")
-    if STATUS == "GPU_UNAVAILABLE":
-        ev.limit("GPU requested but unavailable: nothing here validates cuVS.")
-    ev.finalize(STATUS if not ev.failed_checks() else "FAILED")
+    ev.limit("This cell validates the CPU references only. cuVS runs in the isolated RAPIDS interpreter in the separate GPU stage below; nothing here validates cuVS.")
+    ev.finalize("CPU_ONLY")
     ev.write()
     print(ev.summary())
-    return (NOTEBOOK, OUT, ev)
+    return (K, NOTEBOOK, OUT, base_list, ev, np, sanitize, sha256_file)
 
 
 @app.cell
-def _(NOTEBOOK, OUT, ev, mo):
+def _(K, NOTEBOOK, OUT, Path, RAPIDS_PROFILE, base_list, ev, json, np, os, rapids_python, rapids_report, rapids_state, sanitize, sha256_file, zipfile):
+    # ---- shared helpers of the GPU stage cells (notebooks 10, 11, 12): evidence schema atalla.rapids-integration/2 ----
+    def gpu_new_stage(scope, kind):
+        """A /2 evidence document. ``kind`` says what is being validated (see notebook 15 for how it is read)."""
+        requested = rapids_state["status"] not in ("NOT_REQUESTED", "CPU_ONLY_MODE")
+        sdk_data = ev.data["sdk"] or {}
+        stage = {"schema": "atalla.rapids-integration/2", "notebook": NOTEBOOK, "validation_kind": kind, "scope": scope,
+                 "status": "GPU_NOT_RUN", "reason": None, "bootstrap_status": rapids_state["status"],
+                 "failure_code": rapids_state.get("failure_code"),
+                 "backend": {"requested": "gpu" if requested else "cpu", "actual": None},
+                 "sdk": {"version": sdk_data.get("version"), "commit": sdk_data.get("commit"), "pin": sdk_data.get("pin"),
+                         "commit_verified": (sdk_data.get("provenance") or {}).get("commit_verified")},
+                 "cpu_evidence_sha256": sha256_file(OUT / "evidence.json") if (OUT / "evidence.json").is_file() else None,
+                 "notebook_source_sha256": ev.data.get("notebook_source_sha256"),
+                 "inputs": [{"name": i.get("name"), "sha256": i.get("sha256"), "rows": i.get("rows")} for i in ev.data.get("inputs", [])],
+                 "worker_source_sha256": None, "bootstrap": None, "checks": [], "operations": [], "files": []}
+        if rapids_report is not None and Path(rapids_report).is_file():
+            stage["bootstrap"] = {"sha256": sha256_file(rapids_report), "profile": RAPIDS_PROFILE, "lock": rapids_state.get("lock"),
+                                  "versions": rapids_state.get("versions"), "reused": rapids_state.get("reused"), "gpu": rapids_state.get("gpu")}
+        return stage
+
+
+    def gpu_check(stage, name, condition, **observed):
+        stage["checks"].append({"name": name, "passed": bool(condition), "observed": sanitize(observed) if observed else None})
+        return bool(condition)
+
+
+    def gpu_worker_env():
+        """Point the SDK at the first cell's RAPIDS interpreter for the duration of a stage; returns the saved values."""
+        saved = {k: os.environ.get(k) for k in ("ATALLA_RAPIDS_PYTHON", "ATALLA_CPU_ONLY")}
+        os.environ["ATALLA_RAPIDS_PYTHON"] = rapids_python
+        os.environ.pop("ATALLA_CPU_ONLY", None)
+        return saved
+
+
+    def gpu_restore_env(saved):
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+    def gpu_finish(stage, extra_files=()):
+        """Compute the status from the checks (never from 'no exception'), write the JSON and a ZIP, return the stage."""
+        gpu_dir = OUT / "rapids-integration"
+        gpu_dir.mkdir(parents=True, exist_ok=True)
+        passed = sum(c["passed"] for c in stage["checks"])
+        stage["counts"] = {"checks": len(stage["checks"]), "passed": passed, "failed": len(stage["checks"]) - passed}
+        if stage["status"] == "GPU_NOT_RUN" and stage["checks"]:
+            stage["status"] = "GPU_INTEGRATION_PASS" if passed == len(stage["checks"]) else "GPU_INTEGRATION_FAILED"
+        if stage["status"] == "GPU_INTEGRATION_PASS" and any(op.get("actual_backend") not in ("rapids-worker-gpu", "cupy-gpu", "cuvs-gpu", "cudf-gpu") for op in stage["operations"]):
+            stage["status"] = "GPU_INTEGRATION_FAILED"  # something ran on the CPU: that is never a GPU pass
+            stage["reason"] = "an operation did not run on the GPU"
+        stage["files"] = [{"name": p.name, "sha256": sha256_file(p), "bytes": p.stat().st_size} for p in map(Path, extra_files)]
+        target = gpu_dir / "rapids-integration.json"
+        target.write_text(json.dumps(sanitize(stage), indent=2))
+        with zipfile.ZipFile(gpu_dir / "rapids-integration-evidence.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.write(target, target.name)
+            for item in map(Path, extra_files):
+                bundle.write(item, item.name)
+        print("GPU stage:", stage["status"], stage.get("counts"), "|", [(o["op"], o.get("actual_backend"), o["status"]) for o in stage["operations"]])
+        return stage
+
+
+    def gpu_operation(stage, op, call, compare):
+        """Run one SDK worker call; record requested/actual backend and whether it equals the CPU reference."""
+        record = {"op": op, "requested_backend": "rapids-worker-gpu", "actual_backend": None, "status": "FAILED", "same_as_cpu": None}
+        try:
+            outcome, extra = call()
+            record.update(actual_backend=extra["rapids"].get("backend") or "rapids-worker-gpu", rapids=sanitize(extra["rapids"]))
+            record["same_as_cpu"] = bool(compare(outcome))
+            record["status"] = "PASS" if record["same_as_cpu"] else "FAILED"
+        except Exception as error:
+            record.update(status="UNAVAILABLE" if type(error).__name__ == "EngineUnavailableError" else "FAILED",
+                          reason=sanitize(f"{type(error).__name__}: {error}")[:300])
+        stage["operations"].append(record)
+        gpu_check(stage, f"{op}: GPU result equals the CPU reference", record["status"] == "PASS", status=record["status"], reason=record.get("reason"))
+        return record
+
+
+    # ---- GPU stage 11: isolated cuVS brute-force search through the SDK worker, checked against the NumPy reference ----
+    def gpu11_run():
+        stage = gpu_new_stage("SDK RAPIDS worker: cuVS brute-force top-k (inner product on unit vectors = cosine) vs an exact float64 NumPy "
+                              "reference. Synthetic vectors only; says nothing about language-embedding quality or speed.", "cuvs")
+        if rapids_python is None or np is None:
+            stage["reason"] = rapids_state.get("reason") or "NumPy is not installed"
+            return gpu_finish(stage)
+        from atalla.engines import rapids as sdk_rapids
+
+        stage["worker_source_sha256"] = sdk_rapids.worker_sha256()
+        unit_vectors = lambda m: (m / np.linalg.norm(m, axis=1, keepdims=True)).astype(np.float32)
+        base_unit = unit_vectors(np.asarray(base_list, dtype=np.float64))
+        query_unit = base_unit[:40]
+        saved = gpu_worker_env()
+        try:
+            worker = sdk_rapids.RapidsWorker()
+            worker.probe(("cuvs",))
+            gpu_check(stage, "cuVS smoke search ran in the isolated interpreter", True)
+            report, extra = sdk_rapids.cuvs_search(base_unit, query_unit, K, "inner_product", worker)
+            operation = {"op": "cuvs_search", "requested_backend": "cuvs-gpu", "actual_backend": extra["rapids"].get("backend") or "cuvs-gpu",
+                         "status": "PASS" if report["ok"] else "FAILED", "same_as_cpu": report["ok"], "rapids": sanitize(extra["rapids"])}
+            stage["operations"].append(operation)
+            gpu_check(stage, "GPU neighbors are within tolerance of the exact reference (tie-aware)", report["all_neighbors_within_tolerance"])
+            gpu_check(stage, "recall@k against the exact reference is at least 0.99", report["recall_at_k"] >= 0.99, recall=round(report["recall_at_k"], 4))
+            gpu_check(stage, "returned scores match the reference scores", report["max_relative_distance_error"] <= 1e-3, error=report["max_relative_distance_error"])
+            gpu_check(stage, "every query returned k distinct neighbors", report["unique_neighbors_per_query"])
+            gpu_check(stage, "the search was synchronized", bool(extra["rapids"].get("synchronized")))
+            gpu_check(stage, "tie handling: duplicate vectors 3/10/11 are all returned for query 3",
+                      {3, 10, 11} <= set(report["neighbors"][3].tolist()), got=report["neighbors"][3].tolist())
+            stage["backend"]["actual"] = "cuvs-gpu"
+            stage["recall_at_k"] = report["recall_at_k"]
+        except Exception as error:
+            gpu_check(stage, "cuVS search completes", False, error=f"{type(error).__name__}: {str(error)[:300]}")
+            stage["status"] = "GPU_UNAVAILABLE" if type(error).__name__ == "EngineUnavailableError" else "GPU_INTEGRATION_FAILED"
+            stage["reason"] = sanitize(str(error))[:300]
+        finally:
+            gpu_restore_env(saved)
+        return gpu_finish(stage)
+
+
+    gpu_stage = gpu11_run()
+    return (gpu_stage,)
+
+
+@app.cell
+def _(NOTEBOOK, OUT, RAPIDS_PROFILE, ev, gpu_stage, mo, rapids_state):
     _zip = OUT / f"{NOTEBOOK}-evidence.zip"
     _data = ev.data
     _headline = (
@@ -912,7 +1148,12 @@ def _(NOTEBOOK, OUT, ev, mo):
     )
     _limits = "\n".join(f"- {_text}" for _text in _data["limits"]) or "- none recorded"
     _failed = ", ".join(ev.failed_checks()) or "none"
-    _parts = []
+    _gpu_zip = OUT / "rapids-integration" / "rapids-integration-evidence.zip"
+    _parts = [mo.md(f"**RAPIDS first cell:** {rapids_state['status']} (profile {RAPIDS_PROFILE}); "
+                    f"**GPU stage:** {gpu_stage['status']}" + (f" - {gpu_stage['reason']}" if gpu_stage.get("reason") else ""))]
+    if _gpu_zip.is_file():
+        _parts.append(mo.download(data=_gpu_zip.read_bytes(), filename=_gpu_zip.name, mimetype="application/zip",
+                                  label="Download GPU integration evidence ZIP"))
 
     mo.vstack([
         mo.callout(mo.md(_headline + f"\n\nScope: {_data['scope']}\n\nFailed checks: {_failed}\n\nLimits:\n{_limits}"),

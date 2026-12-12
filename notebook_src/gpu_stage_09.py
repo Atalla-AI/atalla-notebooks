@@ -68,6 +68,20 @@ def gpu09_run():
         stage["status"] = "GPU_INTEGRATION_PASS" if raw.get("status") == "GPU_INTEGRATION_PASS" and linked else "GPU_INTEGRATION_FAILED"
     # --- SDK worker dispatch: the real SDK backend, compared with the same pipeline on the CPU --------------
     stage["dispatch"] = gpu09_dispatch()
+    sdk_data = ev.data["sdk"] or {}
+    stage["validation_kind"] = ["standalone_rapids", "sdk_worker"]
+    stage["sdk"] = {"version": sdk_data.get("version"), "commit": sdk_data.get("commit"), "pin": sdk_data.get("pin"),
+                    "commit_verified": (sdk_data.get("provenance") or {}).get("commit_verified")}
+    stage["notebook_source_sha256"] = ev.data.get("notebook_source_sha256")
+    stage["inputs"] = [{"name": i.get("name"), "sha256": i.get("sha256"), "rows": i.get("rows")} for i in ev.data.get("inputs", [])]
+    stage["operations"] = [{"op": d["op"], "requested_backend": "rapids-worker-gpu", "actual_backend": d.get("backend"),
+                            "status": d["status"], "same_as_cpu": d["status"] == "PASS"}
+                           for d in stage["dispatch"] if d["op"] != "dispatch"]
+    try:
+        from atalla.engines import rapids as _sdk_rapids
+        stage["worker_source_sha256"] = _sdk_rapids.worker_sha256()
+    except Exception:
+        stage["worker_source_sha256"] = None
     if any(d.get("status") == "FAILED" for d in stage["dispatch"]) and stage["status"] == "GPU_INTEGRATION_PASS":
         stage["status"] = "GPU_INTEGRATION_FAILED"
     stage["files"] = [{"name": p.name, "sha256": sha256_file(p), "bytes": p.stat().st_size}

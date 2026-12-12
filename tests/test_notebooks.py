@@ -89,7 +89,8 @@ def test_legacy_format_discrepancy_is_documented():
 
 # --- marimo contract for 09-15 ---------------------------------------------------------------
 REFERENCE = (ROOT / "notebook_src" / "rapids_first_cell_reference.py").read_text()
-GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "13-atalla-sdk-end-to-end": 6}  # name -> number of cells
+GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "10-deduplication-and-privacy": 7, "11-embedding-similarity-and-cuvs": 7,
+                 "12-ai-training-dataset-preparation": 7, "13-atalla-sdk-end-to-end": 6}  # name -> number of cells
 
 
 def cells_of(path):
@@ -414,7 +415,9 @@ def test_gpu_request_without_a_gpu_never_claims_gpu(tmp_path):
     assert data["status"] == "GPU_UNAVAILABLE" and data["gpu"] is False
     two = run_notebook("11-embedding-similarity-and-cuvs", tmp_path, pythonpath=pythonpath, extra_env={"ATALLA_ENABLE_GPU": "1"})
     data = json.loads((tmp_path / "out" / "11-embedding-similarity-and-cuvs" / "evidence.json").read_text())
-    assert two.returncode == 0 and data["status"] == "GPU_UNAVAILABLE" and data["gpu"] is False
+    assert two.returncode == 0 and data["status"] == "CPU_ONLY" and data["gpu"] is False
+    stage = json.loads((tmp_path / "out" / "11-embedding-similarity-and-cuvs" / "rapids-integration" / "rapids-integration.json").read_text())
+    assert stage["schema"] == "atalla.rapids-integration/2" and stage["status"] == "GPU_NOT_RUN" and stage["operations"] == []
 
 
 @needs_sdk

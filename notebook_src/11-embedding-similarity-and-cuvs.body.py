@@ -162,102 +162,12 @@ if np is not None:
     ev.check("k larger than the data returns every vector once", small_order.shape == (2, 3))
 
 # %% [markdown]
-# ## Optional GPU path (subprocess, real compute)
-
-# %%
-GPU_SCRIPT = r'''
-import importlib.metadata as md, importlib.util, inspect, json, sys
-result = {"stage": "start", "status": "GPU_UNAVAILABLE"}
-try:
-    if importlib.util.find_spec("cuvs") is None or importlib.util.find_spec("cupy") is None:
-        result["reason"] = "cuvs and/or cupy are not installed in this interpreter"
-    else:
-        import cupy as cp
-        import numpy as np
-        from cuvs.neighbors import brute_force
-        result["stage"] = "imported"
-        for name in ("cuvs", "cupy", "numpy", "libcuvs", "pylibraft", "rmm", "cuda-bindings", "cuda-toolkit"):
-            for candidate in (name, name + "-cu13", name + "-cuda13x"):
-                try:
-                    result.setdefault("versions", {})[name] = md.version(candidate); break
-                except md.PackageNotFoundError:
-                    pass
-        result["signatures"] = {"build": str(inspect.signature(brute_force.build)),
-                                "search": str(inspect.signature(brute_force.search))}
-        data = np.load(sys.argv[1])
-        base, queries, k = data["base"], data["queries"], int(data["k"])
-        result["cuda"] = {"runtime": cp.cuda.runtime.runtimeGetVersion(),
-                          "driver": cp.cuda.runtime.driverGetVersion(),
-                          "compute_capability": cp.cuda.Device().compute_capability}
-        result["stage"] = "device-initialized"
-        base_d, queries_d = cp.asarray(base), cp.asarray(queries)
-        index = brute_force.build(base_d, metric="inner_product")
-        distances, neighbors = brute_force.search(index, queries_d, k)
-        cp.cuda.Stream.null.synchronize()
-        result["stage"] = "searched"
-        result["neighbors"] = cp.asnumpy(cp.asarray(neighbors)).tolist()
-        result["distances"] = cp.asnumpy(cp.asarray(distances)).tolist()
-        result["synchronized"] = True
-        result["status"] = "SEARCHED"
-except BaseException as exc:
-    result["error_type"] = type(exc).__name__
-    result["error"] = str(exc)[:500]
-    result["status"] = "GPU_UNAVAILABLE" if result["stage"] in ("start", "imported", "device-initialized") else "FAILED"
-print("RESULT:" + json.dumps(result))
-'''
-STATUS = "CPU_ONLY"
-if not GPU_REQUESTED:
-    ev.skip("cuVS GPU search", "ATALLA_ENABLE_GPU is not 1; run this notebook in molab with a GPU to validate")
-elif os.environ.get("CUDA_VISIBLE_DEVICES") in {"", "-1"}:
-    ev.skip("cuVS GPU search", "CUDA_VISIBLE_DEVICES hides every GPU")
-    STATUS = "GPU_UNAVAILABLE"
-elif np is None:
-    ev.skip("cuVS GPU search", "needs NumPy")
-    STATUS = "GPU_UNAVAILABLE"
-else:
-    ev.data["environment"]["gpu"] = gpu_info()
-    unit = lambda m: (m / np.linalg.norm(m, axis=1, keepdims=True)).astype(np.float32)
-    gpu_base, gpu_queries = unit(np.asarray(base_list, dtype=np.float64)), unit(np.asarray(base_list[:40], dtype=np.float64))
-    npz = WORK / "vectors.npz"
-    np.savez(npz, base=gpu_base, queries=gpu_queries, k=K)
-    script = WORK / "gpu_search.py"
-    script.write_text(GPU_SCRIPT)
-    done = run_command([sys.executable, str(script), str(npz)], timeout=600)
-    line = next((x for x in done["stdout"].splitlines() if x.startswith("RESULT:")), None)
-    remote = json.loads(line[7:]) if line else {"status": "GPU_UNAVAILABLE", "error": done["stderr"][-300:]}
-    ev.data["extra"]["gpu_subprocess"] = {k: v for k, v in remote.items() if k not in ("neighbors", "distances")}
-    if remote["status"] == "SEARCHED":
-        ref_order, ref_scores, ref_sims = np_topk(gpu_base, gpu_queries, K)
-        got = remote["neighbors"]
-        truth_sets = []
-        for qi in range(len(got)):
-            cutoff = ref_scores[qi][-1] - 1e-5  # any index tied with the k-th score is an acceptable neighbor
-            truth_sets.append([j for j in range(len(gpu_base)) if ref_sims[qi, j] >= cutoff])
-        accepted = sum(all(n in truth_sets[qi] for n in row) for qi, row in enumerate(got)) / len(got)
-        recall = recall_at_k(got, [row.tolist() for row in ref_order])
-        gpu_scores = np.asarray(remote["distances"])
-        ev.data["extra"]["gpu_recall_at_k"] = round(recall, 4)
-        ev.check("GPU search ran, synchronized and returned k neighbors per query",
-                 remote.get("synchronized") is True and all(len(r) == K for r in got))
-        ev.check("GPU neighbors are within tolerance of the CPU reference (tie-aware)", accepted >= 0.99, accepted=accepted)
-        ev.check("GPU recall@k against the CPU reference is at least 0.99", recall >= 0.99, recall=recall)
-        ev.check("GPU inner-product scores match the reference scores", float(np.max(np.abs(gpu_scores - ref_scores))) < 1e-3)
-        ev.set_backend("gpu", "cuvs-gpu", gpu=True)
-        STATUS = "GPU_VALIDATED"
-    elif remote["status"] == "FAILED":
-        ev.check("GPU search completes after the device was initialized", False, stage=remote.get("stage"), error=remote.get("error_type"))
-    else:
-        ev.note("cuVS GPU search unavailable: " + str(remote.get("reason") or remote.get("error")))
-        STATUS = "GPU_UNAVAILABLE"
-
-# %% [markdown]
 # ## Evidence
 
 # %%
 ev.limit("Synthetic numeric vectors: no claim about real language-embedding quality.")
 ev.limit("Cosine similarity via inner product on unit vectors; the SDK's CPU path is quadratic and capped at 5000 rows.")
-if STATUS == "GPU_UNAVAILABLE":
-    ev.limit("GPU requested but unavailable: nothing here validates cuVS.")
-ev.finalize(STATUS if not ev.failed_checks() else "FAILED")
+ev.limit("This cell validates the CPU references only. cuVS runs in the isolated RAPIDS interpreter in the separate GPU stage below; nothing here validates cuVS.")
+ev.finalize("CPU_ONLY")
 ev.write()
 print(ev.summary())

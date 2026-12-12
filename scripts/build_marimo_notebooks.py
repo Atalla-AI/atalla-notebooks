@@ -210,8 +210,10 @@ def md_literal(text: str) -> str:
 
 
 # --- rendering ---------------------------------------------------------------------------------------
-GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "13-atalla-sdk-end-to-end"}  # these carry the RAPIDS first cell
-GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py"}  # extra GPU cell after the Atalla cell
+GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "10-deduplication-and-privacy", "11-embedding-similarity-and-cuvs",
+                 "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end"}  # these carry the RAPIDS first cell
+GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py", "10-deduplication-and-privacy": "gpu_stage_10.py",
+             "11-embedding-similarity-and-cuvs": "gpu_stage_11.py", "12-ai-training-dataset-preparation": "gpu_stage_12.py"}  # extra GPU cell after the Atalla cell
 
 
 def imports_cell_code() -> str:
@@ -268,10 +270,13 @@ def render(name: str) -> str:
         cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
     if stage_file:
         stage = (SRC / stage_file).read_text()
-        child = (SRC / "gpu_stage_09_child.py").read_text()
-        if "'''" in child or "\\" in child.replace("\\n", "").replace("\\\\", "") and False:
-            raise SystemExit("gpu child contains a triple quote")
-        stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
+        if "@@GPU_CHILD@@" in stage:
+            child = (SRC / "gpu_stage_09_child.py").read_text()
+            if "'''" in child:
+                raise SystemExit("gpu child contains a triple quote")
+            stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
+        else:
+            stage = (SRC / "gpu_stage_common.py").read_text() + "\n\n" + stage
         cells["stage"] = stage
     cells["view"] = view_code(bool(stage_file))
     cells["gate"] = ('if ev.data["status"] == "FAILED":\n'

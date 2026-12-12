@@ -31,7 +31,7 @@ def main() -> int:
     if sys.version_info[:2] != (3, 13):
         print(f"Python 3.13 is required; this is {sys.version.split()[0]}", file=sys.stderr)
         return 2
-    notebooks = sorted(ROOT.glob("1[0-5]-*.py")) + sorted(ROOT.glob("09-*.py"))
+    notebooks = sorted(ROOT.glob("1[0-9]-*.py")) + sorted(ROOT.glob("09-*.py"))
     notebooks = sorted(set(notebooks))
     if args.only:
         notebooks = [n for n in notebooks if n.name[:2] in args.only]

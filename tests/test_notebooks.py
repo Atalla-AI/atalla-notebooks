@@ -54,8 +54,8 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 
 # --- layout and immutability --------------------------------------------------------------------
-def test_exactly_sixteen_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(16)]
+def test_exactly_twenty_numbered_notebooks():
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(20)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
@@ -69,7 +69,7 @@ def test_manifest_matches_current_marimo_notebooks():
     for path in PLAIN:
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
-    assert len(MANIFEST["notebooks"]) == 16
+    assert len(MANIFEST["notebooks"]) == 20
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
@@ -89,7 +89,8 @@ def test_legacy_format_discrepancy_is_documented():
 
 # --- marimo contract for 09-15 ---------------------------------------------------------------
 REFERENCE = (ROOT / "notebook_src" / "rapids_first_cell_reference.py").read_text()
-GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "13-atalla-sdk-end-to-end": 6}  # name -> number of cells
+GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "10-deduplication-and-privacy": 7, "11-embedding-similarity-and-cuvs": 7,
+                 "12-ai-training-dataset-preparation": 7, "13-atalla-sdk-end-to-end": 6, "16-rapids-preflight": 7, "18-gpu-benchmark": 7}  # name -> number of cells
 
 
 def cells_of(path):
@@ -117,7 +118,7 @@ def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
         assert statement in imports_src.replace("\n    ", "\n"), statement  # founder's imports, verbatim
     has_bootstrap = any("def rapids_bootstrap" in s for s in sources)
     assert has_bootstrap == (path.stem in GPU_NOTEBOOKS), "only GPU notebooks carry the RAPIDS first cell"
-    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 5)
+    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 6 if path.stem == "17-duckdb-marimo-sql" else 5)  # 17 has the marimo SQL preview cell
     if has_bootstrap:
         assert "def rapids_bootstrap" in sources[2] and "NotebookExit" in sources[3]  # bootstrap precedes every other cell
         boot = sources[2]
@@ -306,7 +307,7 @@ def blocked_evidence(name, tmp_path):
     return json.loads((tmp_path / "out" / name / "evidence.json").read_text())
 
 
-SDK_NOTEBOOKS = ["09-data-profiling-and-quality", "10-deduplication-and-privacy",
+SDK_NOTEBOOKS = ["16-rapids-preflight", "17-duckdb-marimo-sql", "18-gpu-benchmark", "09-data-profiling-and-quality", "10-deduplication-and-privacy",
                  "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end"]
 
 
@@ -370,6 +371,7 @@ def test_marimo_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
     expected = {"09-data-profiling-and-quality": {"PASS"}, "10-deduplication-and-privacy": {"PASS"},
                 "11-embedding-similarity-and-cuvs": {"CPU_ONLY"}, "12-ai-training-dataset-preparation": {"PASS"},
                 "13-atalla-sdk-end-to-end": {"CPU_ONLY"}, "14-firebase-artifact-integration": {"PAYLOAD_READY"},
+                "16-rapids-preflight": {"CPU_ONLY"}, "17-duckdb-marimo-sql": {"PASS"}, "18-gpu-benchmark": {"CPU_ONLY"},
                 "15-release-evidence-export": {"PASS"}}
     pythonpath = os.pathsep.join(sys.path[1:])
     evidence_sdk_commit_verified = None
@@ -378,9 +380,9 @@ def test_marimo_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
         assert done.returncode == 0, f"{name}\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}"
         evidence = json.loads((tmp_path / "out" / name / "evidence.json").read_text())
         assert evidence["status"] in allowed, (name, evidence["status"])
-        assert evidence["counts"]["failed"] == 0 and evidence["counts"]["checks"] >= 10
+        assert evidence["counts"]["failed"] == 0 and evidence["counts"]["checks"] >= {"16": 5, "18": 3}.get(name[:2], 10)
         assert evidence["gpu"] is False
-        if name[:2] in {"09", "10", "11", "12", "13"}:  # 14 (real hand-off) and 15 never import the SDK
+        if name[:2] in {"09", "10", "11", "12", "13", "16", "17", "18"}:  # 14 (real hand-off) and 15 never import the SDK
             sdk = evidence["sdk"]
             assert sdk["verified"] is True and sdk["distribution"] == "atalla-ai"
             levels = sdk["provenance"]
@@ -414,7 +416,9 @@ def test_gpu_request_without_a_gpu_never_claims_gpu(tmp_path):
     assert data["status"] == "GPU_UNAVAILABLE" and data["gpu"] is False
     two = run_notebook("11-embedding-similarity-and-cuvs", tmp_path, pythonpath=pythonpath, extra_env={"ATALLA_ENABLE_GPU": "1"})
     data = json.loads((tmp_path / "out" / "11-embedding-similarity-and-cuvs" / "evidence.json").read_text())
-    assert two.returncode == 0 and data["status"] == "GPU_UNAVAILABLE" and data["gpu"] is False
+    assert two.returncode == 0 and data["status"] == "CPU_ONLY" and data["gpu"] is False
+    stage = json.loads((tmp_path / "out" / "11-embedding-similarity-and-cuvs" / "rapids-integration" / "rapids-integration.json").read_text())
+    assert stage["schema"] == "atalla.rapids-integration/2" and stage["status"] == "GPU_NOT_RUN" and stage["operations"] == []
 
 
 @needs_sdk
@@ -425,3 +429,32 @@ def test_runner_script_executes_and_reports_exit_status(tmp_path):
     assert done.returncode == 0, done.stdout[-800:] + done.stderr[-800:]
     summary = json.loads((tmp_path / "o" / "run-summary.json").read_text())
     assert [s["exit_code"] for s in summary] == [0, 0]
+
+
+# --- 19: same-binary verdict (no SDK, no GPU) -------------------------------------------------------------------
+def run_19(tmp_path, env_extra):
+    return run_notebook("19-sm120-same-binary", tmp_path, pythonpath="", extra_env=env_extra)
+
+
+def test_19_without_evidence_is_not_run_and_claims_nothing(tmp_path):
+    done = run_19(tmp_path, {})
+    assert done.returncode == 0, done.stdout + done.stderr
+    data = json.loads((tmp_path / "out" / "19-sm120-same-binary" / "evidence.json").read_text())
+    assert data["status"] == "NOT_RUN" and data["extra"]["same_binary"]["verdict"] == "NOT_RUN" and data["gpu"] is False
+
+
+@pytest.mark.parametrize("second,verdict,status", [("a" * 64, "SAME_BINARY", "PASS"), ("b" * 64, "DIFFERENT_BINARIES", "FAILED")])
+def test_19_compares_the_recorded_library_hashes(tmp_path, second, verdict, status):
+    for label, library in (("06", "a" * 64), ("07", second)):
+        (tmp_path / f"{label}.json").write_text(json.dumps({"status": "PASS", "library_sha256": library, "commit": "c" * 40}))
+    done = run_19(tmp_path, {"ATALLA_NATIVE_06": str(tmp_path / "06.json"), "ATALLA_NATIVE_07": str(tmp_path / "07.json")})
+    data = json.loads((tmp_path / "out" / "19-sm120-same-binary" / "evidence.json").read_text())
+    assert data["extra"]["same_binary"]["verdict"] == verdict and data["status"] == status, done.stdout
+
+
+def test_19_rejects_malformed_and_oversized_records(tmp_path):
+    (tmp_path / "06.json").write_text(json.dumps({"library_sha256": "xyz", "commit": "c" * 40}))
+    (tmp_path / "07.json").write_text("x" * (5 * 1024 * 1024))
+    done = run_19(tmp_path, {"ATALLA_NATIVE_06": str(tmp_path / "06.json"), "ATALLA_NATIVE_07": str(tmp_path / "07.json")})
+    data = json.loads((tmp_path / "out" / "19-sm120-same-binary" / "evidence.json").read_text())
+    assert data["extra"]["same_binary"]["verdict"] == "NOT_RUN" and data["status"] != "PASS"

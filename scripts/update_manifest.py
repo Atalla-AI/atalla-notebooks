@@ -33,13 +33,17 @@ LEGACY = {
                                         "CPU-only benchmark: cudf is null and the session had no GPU. Not a GPU benchmark pass."),
 }
 PLAIN = {
-    "09-data-profiling-and-quality": ("cpu", "CPU PASS expected", "assess() on synthetic tickets vs Polars/DuckDB"),
-    "10-deduplication-and-privacy": ("cpu", "CPU PASS expected", "exact/near dedup and PII candidates vs references"),
-    "11-embedding-similarity-and-cuvs": ("cpu+optional-gpu", "CPU_ONLY expected; GPU_VALIDATED only from a molab run", "cuVS path never run on a GPU yet"),
-    "12-ai-training-dataset-preparation": ("cpu", "CPU PASS expected", "SFT/chat JSONL, split, RAG chunks"),
+    "09-data-profiling-and-quality": ("cpu+optional-gpu", "CPU PASS expected; GPU stage status only from a molab run", "assess() on synthetic tickets vs Polars/DuckDB; 26 standalone RAPIDS checks plus SDK worker dispatch, never run on a GPU yet"),
+    "10-deduplication-and-privacy": ("cpu+optional-gpu", "CPU PASS expected; GPU stage status only from a molab run", "exact/near dedup and PII candidates vs references; GPU exact dedupe and CuPy Jaccard never run on a GPU yet"),
+    "11-embedding-similarity-and-cuvs": ("cpu+optional-gpu", "CPU_ONLY expected; cuVS evidence only from a molab run", "cuVS (isolated interpreter via the SDK worker) never run on a GPU yet"),
+    "12-ai-training-dataset-preparation": ("cpu+optional-gpu", "CPU PASS expected; GPU stage status only from a molab run", "SFT/chat JSONL, split, RAG chunks; optional GPU exact dedupe never run on a GPU yet"),
     "13-atalla-sdk-end-to-end": ("cpu+optional-gpu", "CPU_ONLY expected; GPU_VALIDATED only from a molab run with ATALLA_ENGINE=gpu", "cuDF phase never run on a GPU yet"),
     "14-firebase-artifact-integration": ("cpu", "PAYLOAD_READY (offline); EMULATOR_VALIDATED only with local emulators", ""),
-    "15-release-evidence-export": ("cpu", "PASS (gate self-tests); release verdict in evidence", ""),
+    "15-release-evidence-export": ("cpu", "PASS (gate self-tests); release verdict in evidence", "reads atalla.rapids-integration/1 and /2+"),
+    "16-rapids-preflight": ("cpu+optional-gpu", "CPU_ONLY expected; diagnostics only from a molab run", "cuDF-Polars, Dask-cuDF, RMM, cuML, cuGraph diagnostics never run on a GPU yet"),
+    "17-duckdb-marimo-sql": ("cpu", "PASS expected", "DuckDB vs Polars vs the SDK sql step; marimo SQL preview is not evidence"),
+    "18-gpu-benchmark": ("cpu+optional-gpu", "CPU_ONLY expected; GPU timings only from a molab run", "measurement only; no speedup claim"),
+    "19-sm120-same-binary": ("cpu", "NOT_RUN without 06/07 evidence", "compares library hashes of supplied 06/07 evidence; builds nothing"),
 }
 
 

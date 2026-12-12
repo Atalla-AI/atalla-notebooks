@@ -30,7 +30,7 @@ NAMES = [
     "09-data-profiling-and-quality", "10-deduplication-and-privacy",
     "11-embedding-similarity-and-cuvs", "12-ai-training-dataset-preparation",
     "13-atalla-sdk-end-to-end", "14-firebase-artifact-integration",
-    "15-release-evidence-export",
+    "15-release-evidence-export", "16-rapids-preflight", "17-duckdb-marimo-sql", "18-gpu-benchmark", "19-sm120-same-binary",
 ]
 RAPIDS_NOTE = """\
 
@@ -210,8 +210,11 @@ def md_literal(text: str) -> str:
 
 
 # --- rendering ---------------------------------------------------------------------------------------
-GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "13-atalla-sdk-end-to-end"}  # these carry the RAPIDS first cell
-GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py"}  # extra GPU cell after the Atalla cell
+GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "10-deduplication-and-privacy", "11-embedding-similarity-and-cuvs",
+                 "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end", "16-rapids-preflight", "18-gpu-benchmark"}  # these carry the RAPIDS first cell
+GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py", "10-deduplication-and-privacy": "gpu_stage_10.py",
+             "11-embedding-similarity-and-cuvs": "gpu_stage_11.py", "12-ai-training-dataset-preparation": "gpu_stage_12.py",
+             "16-rapids-preflight": "gpu_stage_16.py", "18-gpu-benchmark": "gpu_stage_18.py"}  # extra GPU cell after the Atalla cell
 
 
 def imports_cell_code() -> str:
@@ -223,7 +226,18 @@ def imports_cell_code() -> str:
     return text.split(marker)[0].strip("\n") + "\n"
 
 
-def view_code(has_gpu_stage: bool) -> str:
+SQL_PREVIEW = {"17-duckdb-marimo-sql": '''sql_preview = mo.sql(
+    f"""
+    SELECT grp, count(*) AS n, sum(amount) AS total
+    FROM read_parquet('{SQL_PARQUET.as_posix()}')
+    GROUP BY grp
+    ORDER BY grp NULLS LAST
+    """,
+    output=False,
+)'''}
+
+
+def view_code(has_gpu_stage: bool, sql_preview: bool = False) -> str:
     gpu = ""
     if has_gpu_stage:
         gpu = """
@@ -236,7 +250,7 @@ if _gpu_zip.is_file():
 """
     else:
         gpu = "\n_parts = []\n"
-    return f'''_zip = OUT / f"{{NOTEBOOK}}-evidence.zip"
+    code = f'''_zip = OUT / f"{{NOTEBOOK}}-evidence.zip"
 _data = ev.data
 _headline = (
     f"**{{NOTEBOOK}}: {{_data['status']}}** | checks {{_data['counts']['passed']}}/{{_data['counts']['checks']}}"
@@ -245,12 +259,14 @@ _headline = (
 _limits = "\\n".join(f"- {{_text}}" for _text in _data["limits"]) or "- none recorded"
 _failed = ", ".join(ev.failed_checks()) or "none"{gpu}
 mo.vstack([
-    mo.callout(mo.md(_headline + f"\\n\\nScope: {{_data['scope']}}\\n\\nFailed checks: {{_failed}}\\n\\nLimits:\\n{{_limits}}"),
+@@SQLLINE@@    mo.callout(mo.md(_headline + f"\\n\\nScope: {{_data['scope']}}\\n\\nFailed checks: {{_failed}}\\n\\nLimits:\\n{{_limits}}"),
                kind="success" if _data["status"] != "FAILED" else "danger"),
     *_parts,
     mo.download(data=_zip.read_bytes(), filename=_zip.name, mimetype="application/zip",
                 label="Download evidence ZIP (lost when the session ends)"),
 ])'''
+    line = '    mo.md("**Interactive marimo SQL preview** (not part of the evidence)"),\n    sql_preview,\n' if sql_preview else ""
+    return code.replace("@@SQLLINE@@", line)
 
 
 def render(name: str) -> str:
@@ -268,15 +284,19 @@ def render(name: str) -> str:
         cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
     if stage_file:
         stage = (SRC / stage_file).read_text()
-        child = (SRC / "gpu_stage_09_child.py").read_text()
-        if "'''" in child or "\\" in child.replace("\\n", "").replace("\\\\", "") and False:
-            raise SystemExit("gpu child contains a triple quote")
-        stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
+        if "@@GPU_CHILD@@" in stage:
+            child = (SRC / "gpu_stage_09_child.py").read_text()
+            if "'''" in child:
+                raise SystemExit("gpu child contains a triple quote")
+            stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
+        stage = (SRC / "gpu_stage_common.py").read_text() + "\n\n" + stage
         cells["stage"] = stage
-    cells["view"] = view_code(bool(stage_file))
+    if name in SQL_PREVIEW:
+        cells["sql"] = SQL_PREVIEW[name]
+    cells["view"] = view_code(bool(stage_file), name in SQL_PREVIEW)
     cells["gate"] = ('if ev.data["status"] == "FAILED":\n'
                      '    raise RuntimeError("notebook status FAILED; see the evidence cell above: " + ", ".join(ev.failed_checks()))')
-    order = [k for k in ("imports", "bootstrap", "body", "stage", "view", "gate") if k in cells]
+    order = [k for k in ("imports", "bootstrap", "body", "stage", "sql", "view", "gate") if k in cells]
     scopes = {k: scope_of(cells[k]) for k in order}
     defined = {k: public(scopes[k].bound) for k in order}
     defined["title"] = {"mo"}

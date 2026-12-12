@@ -95,7 +95,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "26f7e9172844ff5e0d1cfe4764f0f7772b4d5ac7"  # immutable commit this notebook set was validated against
+    SDK_PIN = "5cee2f2303740fa43ba4b35e785869072c67a01a"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -689,6 +689,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         "10": "10-deduplication-and-privacy", "11": "11-embedding-similarity-and-cuvs",
         "12": "12-ai-training-dataset-preparation", "13": "13-atalla-sdk-end-to-end",
         "14": "14-firebase-artifact-integration", "15": "15-release-evidence-export",
+        "16": "16-rapids-preflight", "17": "17-duckdb-marimo-sql", "18": "18-gpu-benchmark", "19": "19-sm120-same-binary",
     }
     NEW_FORMAT = {name for number, name in NOTEBOOK_NAMES.items() if int(number) >= 9}
     CPU_NOTEBOOKS = ("09-data-profiling-and-quality", "10-deduplication-and-privacy",
@@ -716,8 +717,10 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return value
 
 
-    def load_evidence_file(path: Path) -> dict:
-        """Return the parsed evidence object from an evidence ZIP or JSON file, or raise EvidenceRejected."""
+    def load_evidence_file(path: Path, member: str = "evidence.json") -> dict:
+        """Return the parsed evidence object from an evidence ZIP or JSON file, or raise EvidenceRejected.
+
+        ``member`` is the one JSON entry expected inside a ZIP (the RAPIDS integration ZIP holds rapids-integration.json)."""
         path = Path(path)
         if not path.is_file() or path.is_symlink():
             raise EvidenceRejected(f"{path.name}: not a regular file")
@@ -751,12 +754,12 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
                     raise EvidenceRejected(f"{path.name}: decompressed size over the limit")
                 if info.file_size > (1 << 20) and info.file_size > MAX_RATIO * max(info.compress_size, 1):
                     raise EvidenceRejected(f"{path.name}: suspicious compression ratio")
-            candidates = [i for i in infos if Path(i.filename).name == "evidence.json"]
+            candidates = [i for i in infos if Path(i.filename).name == member]
             if len(candidates) != 1:
-                raise EvidenceRejected(f"{path.name}: expected exactly one evidence.json")
+                raise EvidenceRejected(f"{path.name}: expected exactly one {member}")
             with bundle.open(candidates[0]) as handle:
                 data = handle.read(MAX_ENTRY_BYTES + 1)  # headers can lie: cap the real read as well
-            return read_json_bytes(data, f"{path.name}!evidence.json")
+            return read_json_bytes(data, f"{path.name}!{member}")
 
 
     def notebook_of(raw: dict, source_name: str):
@@ -818,6 +821,133 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         if "commit" in raw and not COMMIT.match(str(raw["commit"])):
             problems.append("commit is not a 40-character hex string")
         return problems
+
+
+    # --- RAPIDS integration evidence (atalla.rapids-integration/N) ------------------------------------------------
+    INTEGRATION_FAMILY = re.compile(r"^atalla\.rapids-integration/(\d+)$")
+    INTEGRATION_KINDS = {"standalone_rapids", "sdk_worker", "cuvs", "diagnostic", "benchmark", "native_cuda"}
+    INTEGRATION_STATUSES = {"GPU_NOT_RUN", "GPU_UNAVAILABLE", "GPU_INTEGRATION_PASS", "GPU_INTEGRATION_FAILED"}
+    GPU_BACKENDS = {"rapids-worker-gpu", "cudf-gpu", "cupy-gpu", "cuvs-gpu", "rapids-diagnostic-gpu"}
+
+
+    def integration_kinds(raw: dict) -> set:
+        kind = raw.get("validation_kind")
+        return set(kind) if isinstance(kind, list) else ({kind} if isinstance(kind, str) else set())
+
+
+    def check_integration(raw: dict, label: str = "") -> list[str]:
+        """Problems with one atalla.rapids-integration document. /1 (the founder's historical standalone format) and
+        /2 or later are read; a later format must still carry every field this reader depends on."""
+        problems = []
+        match = INTEGRATION_FAMILY.match(str(raw.get("schema")))
+        if not match:
+            return ["unknown integration schema"]
+        version = int(match[1])
+        status = raw.get("status")
+        if status not in INTEGRATION_STATUSES:
+            problems.append(f"unknown integration status {status!r}")
+        checks = raw.get("checks")
+        if not isinstance(checks, list):
+            problems.append("checks missing")
+            checks = []
+        failed = [c for c in checks if not (isinstance(c, dict) and c.get("passed") is True)]
+        counts = raw.get("counts")
+        if isinstance(counts, dict) and counts.get("failed", len(failed)) != len(failed):
+            problems.append("contradiction: counts.failed disagrees with the checks")
+        if version == 1:
+            kinds = {"standalone_rapids"}
+        else:
+            kinds = integration_kinds(raw)
+            if not kinds or not kinds <= INTEGRATION_KINDS:
+                problems.append(f"unknown validation_kind {raw.get('validation_kind')!r}")
+        for key in ("cpu_evidence_sha256", "worker_source_sha256", "notebook_source_sha256", "dataset_sha256"):
+            if raw.get(key) is not None and not SHA.match(str(raw[key])):
+                problems.append(f"{key} is not a SHA-256")
+        sdk = raw.get("sdk")
+        if isinstance(sdk, dict) and sdk.get("commit") is not None and not COMMIT.match(str(sdk["commit"])):
+            problems.append("sdk commit is not a 40-character hex string")
+        bootstrap = raw.get("bootstrap")
+        if isinstance(bootstrap, dict) and bootstrap.get("sha256") is not None and not SHA.match(str(bootstrap["sha256"])):
+            problems.append("bootstrap report hash is not a SHA-256")
+        for entry in raw.get("files") or []:
+            if not (isinstance(entry, dict) and SHA.match(str(entry.get("sha256", ""))) and isinstance(entry.get("bytes"), int)):
+                problems.append("file entry without a valid sha256 and byte count")
+                break
+        operations = raw.get("operations") or []
+        if not isinstance(operations, list):
+            problems.append("operations is not a list")
+            operations = []
+        if status == "GPU_INTEGRATION_PASS":
+            if failed:
+                problems.append(f"contradiction: GPU_INTEGRATION_PASS but {len(failed)} check(s) did not pass")
+            if not checks:
+                problems.append("contradiction: GPU_INTEGRATION_PASS without any check")
+            if not SHA.match(str(raw.get("cpu_evidence_sha256", ""))):
+                problems.append("GPU_INTEGRATION_PASS is not linked to CPU evidence (cpu_evidence_sha256)")
+            if version >= 2 and kinds & {"sdk_worker", "cuvs", "diagnostic", "benchmark"}:
+                if not SHA.match(str(raw.get("worker_source_sha256", ""))):
+                    problems.append("an SDK-worker pass must record worker_source_sha256")
+                if not operations:
+                    problems.append("contradiction: an SDK-worker pass lists no operation")
+                for op in operations:
+                    if not isinstance(op, dict) or op.get("actual_backend") not in GPU_BACKENDS or op.get("same_as_cpu") is not True \
+                            or op.get("status") != "PASS":
+                        problems.append(f"contradiction: operation {op.get('op') if isinstance(op, dict) else op!r} is not a verified GPU result")
+            if raw.get("backend", {}).get("actual") in (None, "cpu", "polars-cpu"):
+                problems.append("contradiction: GPU_INTEGRATION_PASS without a GPU backend")
+        return problems
+
+
+    def cross_check_integration(raw: dict, notebook_record: dict | None, cpu_evidence_sha256: str | None = None) -> list[str]:
+        """Identity checks against the CPU evidence of the same notebook: source, SDK, dataset and evidence hash."""
+        problems = []
+        if notebook_record is None:
+            return ["no CPU evidence of this notebook was supplied, so the integration evidence cannot be linked"]
+        cpu = notebook_record["raw"]
+        if cpu_evidence_sha256 and raw.get("cpu_evidence_sha256") and raw["cpu_evidence_sha256"] != cpu_evidence_sha256:
+            problems.append("cpu_evidence_sha256 differs from the supplied CPU evidence file")
+        if raw.get("notebook_source_sha256") and cpu.get("notebook_source_sha256") and raw["notebook_source_sha256"] != cpu["notebook_source_sha256"]:
+            problems.append("notebook source hash differs from the CPU evidence")
+        mine, theirs = raw.get("sdk") or {}, cpu.get("sdk") or {}
+        for key in ("version", "commit"):
+            if mine.get(key) and theirs.get(key) and mine[key] != theirs[key]:
+                problems.append(f"SDK {key} differs from the CPU evidence")
+        cpu_inputs = {i.get("name"): i.get("sha256") for i in cpu.get("inputs") or [] if isinstance(i, dict)}
+        for item in raw.get("inputs") or []:
+            if isinstance(item, dict) and item.get("name") in cpu_inputs and cpu_inputs[item["name"]] != item.get("sha256"):
+                problems.append(f"dataset {item['name']} differs from the CPU evidence")
+        if raw.get("dataset_sha256") and cpu_inputs and raw["dataset_sha256"] not in cpu_inputs.values():
+            problems.append("dataset hash is not one of the CPU evidence inputs")
+        return problems
+
+
+    def ingest_integrations(sources: dict, records: dict, hashes: dict | None = None) -> dict:
+        """``sources``: label -> parsed JSON (or EvidenceRejected). Returns notebook -> {raw, problems, valid, kinds}."""
+        found, rejected = {}, []
+        for label, raw in sources.items():
+            if isinstance(raw, EvidenceRejected):
+                rejected.append({"source": label, "reason": str(raw)})
+                continue
+            name = notebook_of(raw, label)
+            if name is None:
+                rejected.append({"source": label, "reason": "cannot tell which notebook this integration evidence is from"})
+                continue
+            problems = check_integration(raw, label)
+            if raw.get("status") == "GPU_INTEGRATION_PASS" or raw.get("status") == "GPU_INTEGRATION_FAILED":
+                problems += cross_check_integration(raw, records.get(name), (hashes or {}).get(name))
+            if name in found:
+                found[name]["problems"].append("duplicate integration evidence (conflicting copies are not trusted)")
+                found[name]["valid"] = False
+                rejected.append({"source": label, "reason": f"duplicate integration evidence for {name}"})
+                continue
+            found[name] = {"source": label, "raw": raw, "status": raw.get("status"), "kinds": sorted(integration_kinds(raw) or {"standalone_rapids"}),
+                           "problems": problems, "valid": not problems}
+        workers = {r["raw"].get("worker_source_sha256") for r in found.values() if r["valid"] and r["raw"].get("worker_source_sha256")}
+        if len(workers) > 1:
+            for r in found.values():
+                r["problems"].append("different SDK worker sources across the supplied integration evidence")
+                r["valid"] = False
+        return {"records": found, "rejected": rejected}
 
 
     def ingest(sources: dict[str, dict]) -> dict:
@@ -916,21 +1046,46 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return found
 
 
-    def gate_vector(records, blockers):
+    def gate_sdk_worker(integrations):
+        """SDK-integrated GPU ops: only SDK worker operations with a verified GPU backend count. Notebook probes and the
+        standalone RAPIDS child are NOT SDK integration and never satisfy this gate."""
+        reasons, verified = [], []
+        for name in ("09-data-profiling-and-quality", "10-deduplication-and-privacy", "12-ai-training-dataset-preparation"):
+            record = (integrations or {}).get("records", {}).get(name)
+            if record is None:
+                reasons.append(f"{name}: no RAPIDS integration evidence supplied")
+            elif not record["valid"]:
+                reasons.append(f"{name}: rejected ({'; '.join(record['problems'])})")
+            elif record["status"] != "GPU_INTEGRATION_PASS" or "sdk_worker" not in record["kinds"]:
+                reasons.append(f"{name}: status {record['status']} kinds {record['kinds']} (no verified SDK worker GPU operation)")
+            else:
+                verified += [f"{name}:{op['op']}" for op in record["raw"].get("operations") or []]
+        return {"passed": not reasons, "reasons": reasons, "verified_operations": verified}
+
+
+    def gate_vector(records, blockers, integrations=None):
         record = records.get("11-embedding-similarity-and-cuvs")
         if record is None:
             return {"passed": False, "reasons": ["11: no evidence supplied"]}
         if not record["valid"]:
             return {"passed": False, "reasons": [f"11: rejected ({'; '.join(record['problems'])})"]}
-        raw, reasons = record["raw"], []
-        if record["status"] != "GPU_VALIDATED":
-            reasons.append(f"11: status {record['status']} (cuVS was not validated on a GPU)")
+        reasons = []
+        gpu_record = ((integrations or {}).get("records") or {}).get("11-embedding-similarity-and-cuvs")
+        if gpu_record is None:
+            reasons.append("11: no cuVS integration evidence (rapids-integration/2, validation_kind cuvs) supplied")
+        elif not gpu_record["valid"]:
+            reasons.append(f"11: cuVS integration evidence rejected ({'; '.join(gpu_record['problems'])})")
+        elif gpu_record["status"] != "GPU_INTEGRATION_PASS" or "cuvs" not in gpu_record["kinds"]:
+            reasons.append(f"11: cuVS integration status {gpu_record['status']} (cuVS was not validated on a GPU)")
         else:
-            extra = raw.get("extra") or {}
-            remote = extra.get("gpu_subprocess") or {}
-            if not raw.get("gpu") or remote.get("synchronized") is not True or float(extra.get("gpu_recall_at_k", 0)) < 0.99:
-                reasons.append("11: GPU search was not synchronized/verified with recall >= 0.99")
-            if not (remote.get("versions") or {}).get("cuvs"):
+            stage = gpu_record["raw"]
+            operation = next((o for o in stage.get("operations") or [] if o.get("op") == "cuvs_search"), None)
+            if operation is None or operation.get("actual_backend") != "cuvs-gpu" or not (operation.get("rapids") or {}).get("synchronized"):
+                reasons.append("11: no synchronized cuvs-gpu search operation recorded")
+            if float(stage.get("recall_at_k", 0)) < 0.99:
+                reasons.append("11: recall@k against the exact reference is below 0.99")
+            versions = json.dumps((operation or {}).get("rapids", {}).get("versions") or {}) + json.dumps((stage.get("bootstrap") or {}).get("versions") or {})
+            if "cuvs" not in versions:
                 reasons.append("11: cuVS version was not recorded")
         reasons += [b for b in blockers if b.startswith("11") or b.startswith("02")]
         return {"passed": not reasons, "reasons": reasons}
@@ -1015,13 +1170,14 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return {"passed": not reasons, "reasons": sorted(set(reasons))}
 
 
-    def evaluate(loaded, expected_sdk=None, expected_cuda=None, provenance=None):
+    def evaluate(loaded, expected_sdk=None, expected_cuda=None, provenance=None, integrations=None):
         records = loaded["records"]
         blockers = driver_mismatch(records)
         gates = {
             "cpu_sdk": gate_cpu(records, expected_sdk),
             "sdk_provenance": gate_provenance(records),
-            "gpu_vector_search": gate_vector(records, blockers),
+            "gpu_vector_search": gate_vector(records, blockers, integrations),
+            "sdk_worker_gpu": gate_sdk_worker(integrations),
             "native_sm120": gate_native(records, expected_cuda, provenance),
             "gpu_benchmark": gate_benchmark(records, blockers),
         }
@@ -1036,7 +1192,10 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             statuses.append("SDK_PROVENANCE_VERIFIED" if gates["sdk_provenance"]["passed"] else "SDK_PROVENANCE_UNVERIFIED")
         if gates["native_sm120"]["level"] in ("EXPERIMENTAL", "PASS"):
             statuses.append("NATIVE_SM120_EXPERIMENTAL" if gates["native_sm120"]["level"] == "EXPERIMENTAL" else "NATIVE_SM120_GATE_PASSED")
-        gpu_ok = gates["gpu_vector_search"]["passed"] and gates["native_sm120"]["level"] == "PASS" and gates["gpu_benchmark"]["passed"]
+        gpu_ok = (gates["gpu_vector_search"]["passed"] and gates["sdk_worker_gpu"]["passed"] and gates["native_sm120"]["level"] == "PASS"
+                  and gates["gpu_benchmark"]["passed"])
+        if gates["sdk_worker_gpu"]["passed"]:
+            statuses.append("SDK_WORKER_GPU_VALIDATED")
         if gpu_ok:
             statuses.append("GPU_TESTED")
         else:
@@ -1045,7 +1204,15 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             statuses.append("RELEASE_BLOCKED")
         missing = [f"{n}: {reason}" for n, g in gates.items() for reason in g["reasons"]]
         return {"statuses": statuses, "gates": gates, "blockers": blockers, "notes": notes, "missing_validations": missing,
-                "rejected_inputs": loaded["rejected"],
+                "rejected_inputs": loaded["rejected"] + ((integrations or {}).get("rejected") or []),
+                "evidence_classes": {
+                    "standalone_rapids": sorted(n for n, r in ((integrations or {}).get("records") or {}).items() if "standalone_rapids" in r["kinds"] and r["valid"]),
+                    "sdk_worker": sorted(n for n, r in ((integrations or {}).get("records") or {}).items() if "sdk_worker" in r["kinds"] and r["valid"]),
+                    "cuvs": sorted(n for n, r in ((integrations or {}).get("records") or {}).items() if "cuvs" in r["kinds"] and r["valid"]),
+                    "benchmark": sorted(n for n in ("08-duckdb-polars-cudf-benchmark",) if n in records),
+                    "native_cuda": sorted(n for n in records if n[:2] in ("05", "06", "07"))},
+                "integration_seen": {n: {"status": r["status"], "valid": r["valid"], "kinds": r["kinds"], "problems": r["problems"]}
+                                     for n, r in sorted(((integrations or {}).get("records") or {}).items())},
                 "evidence_seen": {n: {"status": r["status"], "valid": r["valid"], "format": r["format"]} for n, r in sorted(records.items())}}
 
 
@@ -1098,8 +1265,35 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return {"notebook": "08-duckdb-polars-cudf-benchmark", "status": "MEASURED", "cudf": ({"version": "26.8.1", "runs": [run]} if good else None)}
 
 
-    def run_gates(sources, **kwargs):
-        return evaluate(ingest(sources), **kwargs)
+    WORKER_H = "c" * 64
+
+
+    def integration_doc(nb, kinds, status="GPU_INTEGRATION_PASS", operations=None, schema="atalla.rapids-integration/2", sdk=("0.1.0a1", "d" * 40), **more):
+        ops = operations if operations is not None else [{"op": "dedupe_exact", "requested_backend": "rapids-worker-gpu", "actual_backend": "cudf-gpu",
+                                                          "status": "PASS", "same_as_cpu": True, "rapids": {"synchronized": True, "versions": {"cuvs-cu13": "26.8.1"}}}]
+        doc = {"schema": schema, "notebook": nb, "validation_kind": kinds, "status": status, "worker_source_sha256": WORKER_H, "cpu_evidence_sha256": H,
+               "sdk": {"version": sdk[0], "commit": sdk[1]}, "checks": [{"name": "c", "passed": True}], "counts": {"checks": 1, "passed": 1, "failed": 0},
+               "operations": ops, "backend": {"requested": "gpu", "actual": "rapids-worker"}, "files": []}
+        doc.update(more)
+        return doc
+
+
+    def cuvs_doc(**more):
+        op = {"op": "cuvs_search", "requested_backend": "cuvs-gpu", "actual_backend": "cuvs-gpu", "status": "PASS", "same_as_cpu": True,
+              "rapids": {"synchronized": True, "versions": {"cuvs-cu13": "26.8.1"}}}
+        return integration_doc("11-embedding-similarity-and-cuvs", "cuvs", operations=[op], recall_at_k=1.0, **more)
+
+
+    def worker_docs():
+        return {"09": integration_doc("09-data-profiling-and-quality", ["standalone_rapids", "sdk_worker"]),
+                "10": integration_doc("10-deduplication-and-privacy", "sdk_worker"),
+                "12": integration_doc("12-ai-training-dataset-preparation", "sdk_worker"), "11": cuvs_doc()}
+
+
+    def run_gates(sources, integration_sources=None, **kwargs):
+        loaded = ingest(sources)
+        integrations = ingest_integrations(integration_sources, loaded["records"]) if integration_sources is not None else None
+        return evaluate(loaded, integrations=integrations, **kwargs)
 
 
     # 1) the archive as recorded on 2026-12-12: native smoke ran, 07 passed, 08 had cudf=null, 09 errored
@@ -1147,14 +1341,48 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
 
     # 3) everything earned
     full = {**GOOD_CPU_SET, **historical_native(same_hash=True, unvalidated=False), "08.json": gpu_benchmark(True),
-            "11.zip": new_evidence("11-embedding-similarity-and-cuvs", "GPU_VALIDATED", gpu=True,
-                                   extra={"gpu_recall_at_k": 1.0, "gpu_subprocess": {"synchronized": True, "versions": {"cuvs": "26.8"}}})}
-    r = run_gates(full)
+            "11.zip": new_evidence("11-embedding-similarity-and-cuvs", "CPU_ONLY")}
+    WD = worker_docs()
+    r = run_gates(full, {f"{k}.json": v for k, v in WD.items()})
     ev.check("all gates satisfied on real-looking evidence => GPU_TESTED", "GPU_TESTED" in r["statuses"] and "GPU_VALIDATION_INCOMPLETE" not in r["statuses"], statuses=r["statuses"])
-    r = run_gates({**full, "08.json": gpu_benchmark(False)})
+    r = run_gates({**full, "08.json": gpu_benchmark(False)}, {f"{k}.json": v for k, v in WD.items()})
     ev.check("same evidence but 08 with cudf=null => no GPU_TESTED", "GPU_TESTED" not in r["statuses"])
-    r = run_gates({**full, "11.zip": new_evidence("11-embedding-similarity-and-cuvs", "CPU_ONLY")})
-    ev.check("11 CPU_ONLY (cuVS import/GPU not validated) => no GPU_TESTED", "GPU_TESTED" not in r["statuses"])
+    r = run_gates(full)
+    ev.check("no integration evidence at all (CPU evidence only) => no GPU_TESTED and no SDK_WORKER_GPU_VALIDATED",
+             "GPU_TESTED" not in r["statuses"] and "SDK_WORKER_GPU_VALIDATED" not in r["statuses"])
+    r = run_gates(full, {**{f"{k}.json": v for k, v in WD.items()}, "11.json": cuvs_doc(status="GPU_UNAVAILABLE")})
+    ev.check("cuVS GPU_UNAVAILABLE => no GPU_TESTED", "GPU_TESTED" not in r["statuses"])
+    r = run_gates(full, {f"{k}.json": v for k, v in WD.items()})
+    ev.check("verified SDK worker GPU operations earn SDK_WORKER_GPU_VALIDATED", "SDK_WORKER_GPU_VALIDATED" in r["statuses"], statuses=r["statuses"])
+    ev.check("evidence classes keep standalone RAPIDS, SDK worker, cuVS, benchmark and native CUDA apart",
+             r["evidence_classes"]["standalone_rapids"] == ["09-data-profiling-and-quality"] and r["evidence_classes"]["cuvs"] == ["11-embedding-similarity-and-cuvs"]
+             and "10-deduplication-and-privacy" in r["evidence_classes"]["sdk_worker"] and r["evidence_classes"]["benchmark"] == ["08-duckdb-polars-cudf-benchmark"]
+             and len(r["evidence_classes"]["native_cuda"]) == 3)
+    only_probe = {**WD, "10": integration_doc("10-deduplication-and-privacy", "standalone_rapids"), "12": integration_doc("12-ai-training-dataset-preparation", "standalone_rapids")}
+    r = run_gates(full, {f"{k}.json": v for k, v in only_probe.items()})
+    ev.check("standalone RAPIDS probes never satisfy the SDK worker gate", "SDK_WORKER_GPU_VALIDATED" not in r["statuses"] and "GPU_TESTED" not in r["statuses"])
+    cpu_op = [{"op": "dedupe_exact", "actual_backend": "polars-cpu", "status": "PASS", "same_as_cpu": True}]
+    r = run_gates(full, {f"{k}.json": v for k, v in {**WD, "10": integration_doc("10-deduplication-and-privacy", "sdk_worker", operations=cpu_op)}.items()})
+    ev.check("a CPU-fallback operation recorded as a GPU pass is rejected as a contradiction",
+             r["integration_seen"]["10-deduplication-and-privacy"]["valid"] is False and "SDK_WORKER_GPU_VALIDATED" not in r["statuses"])
+    r = run_gates(full, {**{f"{k}.json": v for k, v in WD.items()}, "10.json": integration_doc("10-deduplication-and-privacy", "sdk_worker", schema="atalla.something/2")})
+    ev.check("an unknown integration schema is not trusted", not r["integration_seen"]["10-deduplication-and-privacy"]["valid"] and "SDK_WORKER_GPU_VALIDATED" not in r["statuses"])
+    r = run_gates(full, {f"{k}.json": v for k, v in {**WD, "10": integration_doc("10-deduplication-and-privacy", "sdk_worker", schema="atalla.rapids-integration/3")}.items()})
+    ev.check("a later integration format with the required fields is still read", "SDK_WORKER_GPU_VALIDATED" in r["statuses"])
+    r = run_gates(full, {f"{k}.json": v for k, v in {**WD, "10": integration_doc("10-deduplication-and-privacy", "sdk_worker", sdk=("0.1.0a1", "e" * 40))}.items()})
+    ev.check("integration evidence from a different SDK commit than its CPU evidence is rejected", not r["integration_seen"]["10-deduplication-and-privacy"]["valid"])
+    r = run_gates(full, {f"{k}.json": v for k, v in {**WD, "10": integration_doc("10-deduplication-and-privacy", "sdk_worker", worker_source_sha256="e" * 64)}.items()})
+    ev.check("different worker sources across integration evidence are not trusted", "SDK_WORKER_GPU_VALIDATED" not in r["statuses"])
+    r = run_gates(full, {f"{k}.json": v for k, v in {**WD, "10": integration_doc("10-deduplication-and-privacy", "sdk_worker", cpu_evidence_sha256="zz")}.items()})
+    ev.check("a malformed linked hash is rejected", not r["integration_seen"]["10-deduplication-and-privacy"]["valid"])
+    historic = {"schema": "atalla.rapids-integration/1", "notebook": "09-data-profiling-and-quality", "status": "GPU_INTEGRATION_PASS", "cpu_evidence_sha256": H,
+                "checks": [{"name": "c", "passed": True}], "backend": {"actual": "standalone-rapids-child"}}
+    r = run_gates(full, {"09.json": historic})
+    ev.check("the founder's /1 evidence is read as standalone RAPIDS and never as an SDK worker pass",
+             r["integration_seen"]["09-data-profiling-and-quality"]["kinds"] == ["standalone_rapids"] and "SDK_WORKER_GPU_VALIDATED" not in r["statuses"])
+    r = run_gates(GOOD_CPU_SET, {"11.json": cuvs_doc()})
+    ev.check("integration evidence without CPU evidence of its notebook cannot be linked and is rejected", not r["integration_seen"]["11-embedding-similarity-and-cuvs"]["valid"])
+
     r = run_gates({**full, **historical_native(same_hash=False, unvalidated=False)})
     ev.check("different 06/07 binaries without provenance => native stays EXPERIMENTAL", r["gates"]["native_sm120"]["level"] == "EXPERIMENTAL")
     provenance = {"built_library_sha256": LIB6, "tested_library_sha256": LIB7, "reproducible_build": True, "source_commit": COMMIT_C}
@@ -1196,9 +1424,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return target
 
 
-    def rejected(path):
+    def rejected(path, member="evidence.json"):
         try:
-            load_evidence_file(path)
+            load_evidence_file(path, member)
             return False
         except EvidenceRejected:
             return True
@@ -1206,6 +1434,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
 
     ok_zip = make_zip("ok.zip", [("evidence.json", json.dumps(new_evidence("09-data-profiling-and-quality")))])
     ev.check("a well-formed evidence ZIP loads", load_evidence_file(ok_zip)["notebook"] == "09-data-profiling-and-quality")
+    integration_zip = make_zip("integration.zip", [("rapids-integration.json", json.dumps(WD["10"]))])
+    ev.check("the integration ZIP loads through the same safe loader", load_evidence_file(integration_zip, "rapids-integration.json")["status"] == "GPU_INTEGRATION_PASS")
+    ev.check("an evidence ZIP is not accepted where an integration ZIP is expected", rejected(ok_zip, "rapids-integration.json"))
     ev.check("zip-slip entry name is rejected", rejected(make_zip("slip.zip", [("../evidence.json", "{}")])))
     ev.check("absolute entry name is rejected", rejected(make_zip("abs.zip", [("/evidence.json", "{}")])))
     ev.check("backslash entry name is rejected", rejected(make_zip("bs.zip", [("a\\evidence.json", "{}")])))
@@ -1246,6 +1477,27 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             sources[path.name] = load_evidence_file(path)
         except EvidenceRejected as error:
             sources[path.name] = error
+    integration_supplied = [Path(p) for p in os.environ.get("ATALLA_INTEGRATION_PATHS", "").split(os.pathsep) if p]
+    if not integration_supplied:
+        for evidence_name in sorted(NEW_FORMAT - {NOTEBOOK_NAMES["15"], NOTEBOOK_NAMES["14"]}):
+            candidate = OUTPUT_ROOT / evidence_name / "rapids-integration" / "rapids-integration-evidence.zip"
+            if candidate.is_file():
+                integration_supplied.append(candidate)
+    integration_sources, evidence_hashes = {}, {}
+    for path in integration_supplied:
+        label = f"{path.parent.parent.name}/{path.name}" if path.parent.name == "rapids-integration" else path.name
+        try:
+            integration_sources[label] = load_evidence_file(path, "rapids-integration.json")
+        except EvidenceRejected as error:
+            integration_sources[label] = error
+    for path in [q for q in supplied if isinstance(sources.get(q.name), dict)]:  # the hash the integration evidence recorded is that of the CPU evidence.json inside the supplied ZIP
+        try:
+            with zipfile.ZipFile(path) as bundle:
+                member = [i for i in bundle.infolist() if Path(i.filename).name == "evidence.json"]
+                if len(member) == 1 and member[0].file_size <= MAX_ENTRY_BYTES:
+                    evidence_hashes[notebook_of(sources[path.name], path.name)] = sha256_bytes(bundle.read(member[0]))  # untrusted ZIP: size already capped
+        except (zipfile.BadZipFile, OSError, KeyError, TypeError):
+            pass
     provenance_path = os.environ.get("ATALLA_NATIVE_PROVENANCE")
     provenance = None
     if provenance_path:
@@ -1253,10 +1505,12 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             provenance = json.loads(Path(provenance_path).read_text())
         except (OSError, ValueError):
             ev.note("ATALLA_NATIVE_PROVENANCE could not be read; treated as absent")
-    report = evaluate(ingest(sources), os.environ.get("ATALLA_EXPECTED_SDK_COMMIT"),
-                      os.environ.get("ATALLA_EXPECTED_CUDA_COMMIT"), provenance)
+    loaded_cpu = ingest(sources)
+    report = evaluate(loaded_cpu, os.environ.get("ATALLA_EXPECTED_SDK_COMMIT"), os.environ.get("ATALLA_EXPECTED_CUDA_COMMIT"), provenance,
+                      ingest_integrations(integration_sources, loaded_cpu["records"], evidence_hashes))
     report["generated_utc"] = utc_now()
     report["inputs_supplied"] = len(supplied)
+    report["integration_inputs_supplied"] = len(integration_supplied)
     report["claims_not_made"] = ["No GPU claim is made unless its gate passed on supplied evidence.",
                                  "Evidence integrity hashes detect corruption; they are not signatures."]
     print("release statuses:", report["statuses"])
@@ -1284,7 +1538,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     ev.data["extra"]["gates"] = {k: v["passed"] for k, v in report["gates"].items()}
     ev.check("report and checklist were written", report_path.is_file() and checklist_path.is_file())
     ev.check("GPU_TESTED is not claimed without passing every GPU gate",
-             ("GPU_TESTED" in report["statuses"]) == all([report["gates"]["gpu_vector_search"]["passed"], report["gates"]["native_sm120"]["level"] == "PASS", report["gates"]["gpu_benchmark"]["passed"]]))
+             ("GPU_TESTED" in report["statuses"]) == all([report["gates"]["gpu_vector_search"]["passed"], report["gates"]["sdk_worker_gpu"]["passed"], report["gates"]["native_sm120"]["level"] == "PASS", report["gates"]["gpu_benchmark"]["passed"]]))
     ev.limit("The release verdict is in extra.release_statuses; this notebook's own status only reflects its self-tests.")
     ev.finalize("PASS")
     ev.write()

@@ -53,7 +53,7 @@ class Fake:
 
 
 def bootstrap(tmp_path, monkeypatch, fake, **env):
-    for key in ("ATALLA_ENABLE_GPU", "ATALLA_ENGINE", "ATALLA_CPU_ONLY", "CUDA_VISIBLE_DEVICES", "ATALLA_RAPIDS_RETRY"):
+    for key in ("ATALLA_ENABLE_GPU", "ATALLA_ENGINE", "ATALLA_CPU_ONLY", "CUDA_VISIBLE_DEVICES", "ATALLA_RAPIDS_RETRY", "ATALLA_RAPIDS_WITH_CUVS"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -154,3 +154,17 @@ def test_children_get_a_sanitized_environment_and_logs_hide_paths(tmp_path, monk
     ns = bootstrap(tmp_path, monkeypatch, Spy(tmp_path), ATALLA_ENABLE_GPU="1")
     assert all(env is None or not ({"PYTHONPATH", "GITHUB_TOKEN", "LD_LIBRARY_PATH"} & set(env)) for env in seen)
     assert "<path>" in ns["rapids_clean"]("failed in /home/alice/venv/lib") and "alice" not in ns["rapids_clean"]("/home/alice/x")
+
+
+def test_cuvs_is_only_requested_when_asked_and_changes_the_cache_identity(tmp_path, monkeypatch):
+    plain = Fake(tmp_path / "a")
+    (tmp_path / "a").mkdir()
+    ns_plain = bootstrap(tmp_path / "a", monkeypatch, plain, ATALLA_ENABLE_GPU="1")
+    with_cuvs = Fake(tmp_path / "b")
+    (tmp_path / "b").mkdir()
+    ns_cuvs = bootstrap(tmp_path / "b", monkeypatch, with_cuvs, ATALLA_ENABLE_GPU="1", ATALLA_RAPIDS_WITH_CUVS="1")
+    dry = lambda fake: [c for c in fake.calls if "--dry-run" in c][0]
+    assert "cuvs-cu13==26.8.*" not in dry(plain) and "cuvs-cu13==26.8.*" in dry(with_cuvs)
+    assert ns_plain["rapids_state"]["with_cuvs"] is False and ns_cuvs["rapids_state"]["with_cuvs"] is True
+    assert ns_plain["rapids_state"]["identity"] != ns_cuvs["rapids_state"]["identity"]
+    assert ns_plain["RAPIDS_PACKAGES"] == ns_cuvs["RAPIDS_PACKAGES"] and len(ns_plain["RAPIDS_PACKAGES"]) == 7  # the founder's list is untouched

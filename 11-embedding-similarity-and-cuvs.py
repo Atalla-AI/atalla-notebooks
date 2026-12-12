@@ -70,7 +70,10 @@ def _(Path, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys, 
     #     selectors stay the inputs. A resolution report is evidence of THIS session, not a lock for other sessions.
     #  5. Bounded timeouts, sanitized logs, a cache identity, revalidated session-local reuse, and a blocked marker so a
     #     failed GPU environment is never reinstalled in a loop. Extra evidence: rapids-bootstrap.json.
-    #  6. The same seven probes, verbatim, run through the same absolute interpreter, `rapids_python`.
+    #  6. Optional cuVS: ATALLA_RAPIDS_WITH_CUVS=1 adds `cuvs-cu13==26.8.*` to the requested packages (it is not in the founder's
+    #     list and 26.8.1 has never been run here). It is part of the cache identity; the observed constraints still apply, so an
+    #     incompatible resolution fails as RESOLVER_FAILURE instead of changing the proven set.
+    #  7. The same seven probes, verbatim, run through the same absolute interpreter, `rapids_python`.
     RAPIDS_PROFILE = "rapids-26.08-molab-sm120"
     RAPIDS_PACKAGES = [
         'cudf-cu13==26.8.*',
@@ -143,6 +146,8 @@ def _(Path, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys, 
     def rapids_bootstrap():
         """All locals stay inside this function so no generic names leak into other notebook cells."""
         rapids_python = None
+        rapids_requested_packages = RAPIDS_PACKAGES + (["cuvs-cu13==26.8.*"] if os.environ.get("ATALLA_RAPIDS_WITH_CUVS") == "1" else [])
+        rapids_state["with_cuvs"] = len(rapids_requested_packages) > len(RAPIDS_PACKAGES)
         rapids_state["started_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         rapids_requested = os.environ.get("ATALLA_ENABLE_GPU") == "1" or os.environ.get("ATALLA_ENGINE", "").lower() == "gpu"
         rapids_cpu_only = os.environ.get("ATALLA_CPU_ONLY") == "1" or os.environ.get("CUDA_VISIBLE_DEVICES") in ("", "-1")
@@ -163,7 +168,7 @@ def _(Path, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys, 
                 rapids_state["status"] = "RUNNING"
                 rapids_state["gpu"] = {"name": gpu_name, "driver": gpu_driver, "compute_capability": gpu_cap,
                                        "profile_tested_on_this_capability": gpu_cap == "12.0"}
-                identity = hashlib.sha256(json.dumps({"profile": RAPIDS_PROFILE, "requested": RAPIDS_PACKAGES, "observed": RAPIDS_OBSERVED,
+                identity = hashlib.sha256(json.dumps({"profile": RAPIDS_PROFILE, "requested": rapids_requested_packages, "observed": RAPIDS_OBSERVED,
                                                       "python": platform.python_version(), "machine": platform.machine(),
                                                       "capability": gpu_cap, "driver": gpu_driver}, sort_keys=True).encode()).hexdigest()
                 rapids_root = (Path(tempfile.gettempdir()) / f"atalla-rapids-{identity[:16]}").resolve()
@@ -185,7 +190,7 @@ def _(Path, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys, 
                         pip = [rapids_venv_python, "-m", "pip", "install", "--no-cache-dir", "--extra-index-url", "https://pypi.nvidia.com"]
                         dry = made and made.returncode == 0 and rapids_run(
                             "pip dry-run", pip + ["--dry-run", "--report", rapids_root / "resolution.json", "-c", rapids_root / "constraints.txt"]
-                            + RAPIDS_PACKAGES, RAPIDS_TIMEOUTS["resolve"], rapids_env())
+                            + rapids_requested_packages, RAPIDS_TIMEOUTS["resolve"], rapids_env())
                         lines, bad = [], []
                         if dry and dry.returncode == 0:
                             for item in json.loads((rapids_root / "resolution.json").read_text()).get("install", []):

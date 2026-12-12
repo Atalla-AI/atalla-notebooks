@@ -117,7 +117,7 @@
     },
     {
       "file": "09-data-profiling-and-quality.py",
-      "sha256": "38b49e705cfeb18f0fde16e75dfec12e50f4e61c28986e994356e7784eb2bce8",
+      "sha256": "7f404a73a502d8d7019b5d21b5cea65fc22b2f22b472ca5ad20c3f88ff814693",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -129,7 +129,7 @@
     },
     {
       "file": "10-deduplication-and-privacy.py",
-      "sha256": "acdce2f72a04a4e4a7d74e148eeff95b06dd253675d3d55c9b57314c40d0ba55",
+      "sha256": "f036a32a7671b856b72c33c3e21f21b8718f4d7645c1d5066f6aaf93fcb604d6",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -141,7 +141,7 @@
     },
     {
       "file": "11-embedding-similarity-and-cuvs.py",
-      "sha256": "0057f2757a3cd9635402e5d0083159eb02eb81d484ffa4e1b09ab8505c9da390",
+      "sha256": "00168161bc591dcd9a73f50f359970fdfd9fef1e781087759e2559923bec523c",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -153,7 +153,7 @@
     },
     {
       "file": "12-ai-training-dataset-preparation.py",
-      "sha256": "4028c91280a949000a23dfb877abb74129bc606b117451f156324ac2499b5d98",
+      "sha256": "4e6ecdf445f6aad9a3d68939e5818f3b9a18bf60b6df8b3b3500c43865618b7b",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -201,7 +201,7 @@
     },
     {
       "file": "16-rapids-preflight.py",
-      "sha256": "59ebaba239634082ddc39065847c250cf9bd474ce056dbbae7d27e20f34f5149",
+      "sha256": "1b9c5d478b56a99212d42a1f8ef34fcb084b31e5f03e560d246097b986fea7e6",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -225,7 +225,7 @@
     },
     {
       "file": "18-gpu-benchmark.py",
-      "sha256": "2b8512e06dd1266063bbb12e26551ea6343e9fd2c3da0ecae9cc95bb686e2826",
+      "sha256": "c38c2249e646af258387a2daef3b1592027742f269d9b919da108445b7f3a74a",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,

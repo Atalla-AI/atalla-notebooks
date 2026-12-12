@@ -289,8 +289,7 @@ def render(name: str) -> str:
             if "'''" in child:
                 raise SystemExit("gpu child contains a triple quote")
             stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
-        else:
-            stage = (SRC / "gpu_stage_common.py").read_text() + "\n\n" + stage
+        stage = (SRC / "gpu_stage_common.py").read_text() + "\n\n" + stage
         cells["stage"] = stage
     if name in SQL_PREVIEW:
         cells["sql"] = SQL_PREVIEW[name]

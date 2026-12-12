@@ -1,3 +1,22 @@
+LOCK_FILES = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints.txt", "resolution.json")
+
+
+def gpu_collect_lock_files(gpu_dir):
+    """Copy the first cell's session records (<= 3 MiB each) next to the evidence so they can be downloaded.
+    They describe THIS session's resolution; they are not a lock that works in other sessions."""
+    copied = []
+    source = Path(rapids_state["dir"]) if rapids_state.get("dir") else None
+    if source is None or not source.is_dir():
+        return copied
+    for name in LOCK_FILES:
+        item = source / name
+        if item.is_file() and not item.is_symlink() and item.stat().st_size <= 3 * 1024 * 1024:
+            target = gpu_dir / ("lock-" + name)
+            target.write_bytes(item.read_bytes())
+            copied.append(target)
+    return copied
+
+
 # ---- shared helpers of the GPU stage cells (notebooks 10, 11, 12): evidence schema atalla.rapids-integration/2 ----
 def gpu_new_stage(scope, kind):
     """A /2 evidence document. ``kind`` says what is being validated (see notebook 15 for how it is read)."""
@@ -51,6 +70,7 @@ def gpu_finish(stage, extra_files=()):
     if stage["status"] == "GPU_INTEGRATION_PASS" and any(op.get("actual_backend") not in ("rapids-worker-gpu", "cupy-gpu", "cuvs-gpu", "cudf-gpu", "rapids-diagnostic-gpu") for op in stage["operations"]):
         stage["status"] = "GPU_INTEGRATION_FAILED"  # something ran on the CPU: that is never a GPU pass
         stage["reason"] = "an operation did not run on the GPU"
+    extra_files = list(extra_files) + gpu_collect_lock_files(gpu_dir)
     stage["files"] = [{"name": p.name, "sha256": sha256_file(p), "bytes": p.stat().st_size} for p in map(Path, extra_files)]
     target = gpu_dir / "rapids-integration.json"
     target.write_text(json.dumps(sanitize(stage), indent=2))

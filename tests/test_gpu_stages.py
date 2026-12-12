@@ -220,3 +220,20 @@ def test_stage_18_records_timings_only_for_results_that_match_the_cpu(tmp_path, 
     timings = doc["benchmark"]["gpu_end_to_end"]
     assert set(timings) == {"filter", "dedupe_exact", "aggregate"} and all(v["result_equals_cpu"] and v["runs"] == 3 for v in timings.values())
     assert "faster" not in json.dumps(doc).lower() and "speedup" not in json.dumps(doc["benchmark"]).lower().replace("no speed claim", "")
+
+
+def test_session_lock_files_travel_with_the_evidence_even_when_nothing_ran(tmp_path, monkeypatch):
+    session = tmp_path / "session"
+    session.mkdir()
+    for name in ("rapids-bootstrap.json", "requirements-hashed.txt", "constraints.txt"):
+        (session / name).write_text(f"{name}\n")
+    (session / "resolution.json").write_text("x" * (4 * 1024 * 1024))  # over the 3 MiB cap: not copied
+    (session / "requirements-resolved.txt").symlink_to(session / "constraints.txt")  # symlinks are never followed
+    namespace, common = stage_namespace(tmp_path, fake_python(tmp_path), {"texts": TEXTS})
+    namespace["rapids_python"], namespace["rapids_state"] = None, {"status": "BLOCKED", "reason": "an earlier install failed", "dir": str(session)}
+    exec(compile(common + "\n" + (SRC / "gpu_stage_10.py").read_text(), "s", "exec"), namespace)
+    doc = json.loads((tmp_path / "out" / "rapids-integration" / "rapids-integration.json").read_text())
+    assert doc["status"] == "GPU_NOT_RUN" and doc["reason"] == "an earlier install failed"
+    assert sorted(f["name"] for f in doc["files"]) == ["lock-constraints.txt", "lock-rapids-bootstrap.json", "lock-requirements-hashed.txt"]
+    with zipfile.ZipFile(tmp_path / "out" / "rapids-integration" / "rapids-integration-evidence.zip") as bundle:
+        assert "lock-requirements-hashed.txt" in bundle.namelist() and "rapids-integration.json" in bundle.namelist()

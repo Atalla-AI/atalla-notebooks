@@ -226,6 +226,7 @@ class Evidence:
         }
         self._private: list[str] = []
         self._zip_files: dict[str, Path] = {}
+        self._names: dict[str, Path] = {}
 
     # recording -------------------------------------------------------------------------------
     def check(self, name: str, condition, **detail) -> bool:
@@ -261,6 +262,13 @@ class Evidence:
 
     def artifact(self, path, kind: str, rows=None, ship: bool = True) -> dict:
         path = Path(path)
+        resolved = path.resolve()
+        if path.is_symlink() or not resolved.is_file() or self.out.resolve() not in resolved.parents:
+            raise ValueError(f"artifact {path.name!r} must be a regular file (not a symlink) inside the notebook output folder")
+        if path.name in {"evidence.json", f"{self.notebook}-evidence.zip"}:
+            raise ValueError(f"artifact name {path.name!r} is reserved for the evidence bundle")
+        if self._names.setdefault(path.name, resolved) != resolved:
+            raise ValueError(f"two different artifacts are both named {path.name!r}; they would overwrite each other")
         entry = {"name": path.name, "kind": kind, "bytes": path.stat().st_size,
                  "sha256": sha256_file(path), "rows": rows}
         self.data["artifacts"].append(entry)

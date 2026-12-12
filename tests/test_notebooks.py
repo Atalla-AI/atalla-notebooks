@@ -163,6 +163,37 @@ def test_output_directory_confinement(tmp_path, monkeypatch):
         p["prepare_output"]("link", root)
 
 
+def test_artifact_registration_refuses_unsafe_or_ambiguous_files(tmp_path, monkeypatch):
+    p = load_prelude(tmp_path, monkeypatch)
+    out = tmp_path / "ev"
+    (out / "a").mkdir(parents=True)
+    (out / "b").mkdir()
+    ev = p["Evidence"]("t", "scope", out)
+    (out / "a" / "data.csv").write_text("x")
+    (out / "b" / "data.csv").write_text("y")
+    ev.artifact(out / "a" / "data.csv", "data")
+    ev.artifact(out / "a" / "data.csv", "data")  # the same file twice is harmless
+    with pytest.raises(ValueError, match="overwrite"):  # a different file with the same ZIP entry name
+        ev.artifact(out / "b" / "data.csv", "data")
+    (out / "evidence.json").write_text("{}")
+    with pytest.raises(ValueError, match="reserved"):
+        ev.artifact(out / "evidence.json", "report")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    with pytest.raises(ValueError, match="inside the notebook output folder"):
+        ev.artifact(outside, "data")
+    (out / "a" / "link.txt").symlink_to(outside)
+    with pytest.raises(ValueError, match="symlink"):
+        ev.artifact(out / "a" / "link.txt", "data")
+    ev.check("c", True)
+    ev.finalize()
+    ev.write()
+    with zipfile.ZipFile(out / "t-evidence.zip") as bundle:
+        names = bundle.namelist()
+    assert sorted(names) == ["data.csv", "evidence.json"] and len(names) == len(set(names))
+    assert b"secret" not in (out / "t-evidence.zip").read_bytes()
+
+
 def test_evidence_status_rules_and_integrity(tmp_path, monkeypatch):
     p = load_prelude(tmp_path, monkeypatch)
     out = tmp_path / "ev"

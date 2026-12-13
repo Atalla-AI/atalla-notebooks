@@ -249,7 +249,7 @@
     },
     {
       "file": "20-molab-environment-inventory.py",
-      "sha256": "068468c512922612fa73cc0d5f0cbf324136b1a2873259d9c126fd27e9401f96",
+      "sha256": "4f2702bc0e0d82c2afef2a39787eebf18f0e02f771def1022ad44200e1341861",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -285,7 +285,7 @@
     },
     {
       "file": "paste/20-molab-environment-inventory.py",
-      "sha256": "2f6c8bba28d334b920248b13ba82aa6411e2511d5af9b18ed7844b4f0c98beae",
+      "sha256": "3fb978915c9e4ba6999b2bab10c284a360bc3b3a718b22c128383e9b6bd0ab7d",
       "format": "cell-paste-script",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,

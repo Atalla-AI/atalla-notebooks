@@ -115,7 +115,10 @@ def test_the_founder_reference_cell_is_immutable():
 def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
     text = path.read_text()
     assert text.startswith("import marimo\n") and 'marimo.App(width="medium", auto_download=["html"])' in text
-    assert text.rstrip().endswith('if __name__ == "__main__":\n    app.run()')
+    if int(path.name[:2]) >= 20:  # the compatibility notebooks are import-only native apps
+        assert "__main__" not in text and "app.run" not in text
+    else:
+        assert text.rstrip().endswith('if __name__ == "__main__":\n    app.run()')
     cells = cells_of(path)
     sources = [ast.get_source_segment(text, c) for c in cells]
     imports_src = sources[1]

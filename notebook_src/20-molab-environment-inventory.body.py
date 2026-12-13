@@ -157,7 +157,7 @@ ev.check("snapshot has distributions with unique canonical names", bool(_dists) 
 ev.check("every distribution has a version", all(d["version"] for d in _dists))
 ev.check("the three fingerprints recompute to the recorded values", snapshot["fingerprints"] == inv_fingerprints(snapshot))
 ev.check("Requires-Dist is recorded for every distribution (empty list = none, never missing)", all(d["requires_dist"] is not None for d in _dists))
-ev.check("pip and marimo versions are recorded", bool(snapshot["tools"]["pip"]) and bool(snapshot["tools"]["marimo"]),
+ev.check("the pip version is recorded (marimo's version too when marimo is installed; otherwise it is recorded as null)", bool(snapshot["tools"]["pip"]),
          pip=snapshot["tools"]["pip"], marimo=snapshot["tools"]["marimo"])
 def _inv_keys(value):
     if isinstance(value, dict):

@@ -197,10 +197,87 @@ def cell(params, code: str, returns=()) -> str:
     return f"@app.cell\ndef _({', '.join(params)}):\n{body}\n\n"
 
 
+# --- release bootstrap ----------------------------------------------------------------------------
+NO_RELEASE_BOOTSTRAP = {"20-molab-environment-inventory"}  # notebook 20 is standard library only and needs no SDK
+
+
+def release_verifier_parts() -> tuple[str, str]:
+    """(imports, code) of the SDK's own release verifier with every module-level name prefixed `rel_`/`Rel`/`REL_`.
+
+    The copy in notebook_src/release_verifier.py is byte-compared with the SDK's atalla/compatibility/release.py by the tests. Only the
+    command-line `main` and the `__main__` guard are dropped; nothing else is rewritten except the prefixes."""
+    tree = ast.parse((SRC / "release_verifier.py").read_text())
+    imports, body, names = [], [], {}
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant) and isinstance(node.value.value, str):
+            continue  # module docstring
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.append(ast.unparse(node))
+            continue
+        if isinstance(node, ast.FunctionDef) and node.name == "main":
+            continue
+        if isinstance(node, ast.If) and ast.unparse(node.test).startswith("__name__"):
+            continue
+        body.append(node)
+    for node in body:
+        if isinstance(node, ast.FunctionDef):
+            names[node.name] = "rel_" + node.name.lstrip("_")
+        elif isinstance(node, ast.ClassDef):
+            names[node.name] = "Rel" + node.name.lstrip("_")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(target, ast.Name):
+                    names[target.id] = "REL_" + target.id.lstrip("_")
+    if len(set(names.values())) != len(names):
+        raise SystemExit("release_verifier.py: renamed names collide")
+
+    class Rename(ast.NodeTransformer):
+        def visit_Name(self, node):
+            node.id = names.get(node.id, node.id)
+            return node
+
+        def visit_FunctionDef(self, node):
+            node.name = names.get(node.name, node.name)
+            self.generic_visit(node)
+            return node
+
+        def visit_ClassDef(self, node):
+            node.name = names.get(node.name, node.name)
+            self.generic_visit(node)
+            return node
+
+    module = ast.Module(body=[Rename().visit(n) for n in body], type_ignores=[])
+    plain = [i for i in dict.fromkeys(imports) if "packaging" not in i]
+    needed = [i for i in dict.fromkeys(imports) if "packaging" in i]
+    # `packaging` ships with molab, but a bare interpreter must still be able to report DEPENDENCY_BLOCKED instead of crashing on import
+    guarded = "try:\n" + "\n".join("    " + i for i in needed) + "\n    REL_PACKAGING_OK = True\nexcept ImportError:\n    REL_PACKAGING_OK = False"
+    return "\n".join(plain) + "\n" + guarded, ast.unparse(ast.fix_missing_locations(module))
+
+
+def release_prelude() -> str:
+    pin = json.loads((SRC / "release_descriptor.json").read_text())
+    triple = "'" * 3
+    if triple in json.dumps(pin):
+        raise SystemExit("release_descriptor.json contains a triple quote")
+    imports, code = release_verifier_parts()
+    text = (SRC / "prelude_release.py").read_text()
+    text = text.replace("@@RELEASE_IMPORTS@@", imports).replace("@@RELEASE_VERIFIER@@", code)
+    text = text.replace("@@RELEASE_PIN@@", json.dumps(pin, indent=1, sort_keys=True))
+    text = "\n".join(l for l in text.splitlines() if not l.startswith("# %%"))
+    return text.strip("\n") + "\n"
+
+
+def full_prelude(name: str) -> str:
+    pins = json.loads((SRC / "pins.json").read_text())
+    base = (SRC / "prelude.py").read_text().replace("@@SDK_PIN@@", pins["SDK_PIN"])
+    return base if name in NO_RELEASE_BOOTSTRAP else base.rstrip("\n") + "\n\n\n" + release_prelude()
+
+
 def split_body(name: str) -> tuple[str, str]:
     """Return (intro markdown, code) for one notebook: prelude composed into the body, markers removed."""
-    pins = json.loads((SRC / "pins.json").read_text())
-    prelude = (SRC / "prelude.py").read_text().replace("@@SDK_PIN@@", pins["SDK_PIN"])
+    prelude = full_prelude(name)
     body = (SRC / f"{name}.body.py").read_text()
     marker = "\n# @@PRELUDE@@\n"
     if body.count(marker) != 1:
@@ -244,6 +321,20 @@ def imports_cell_code() -> str:
         raise SystemExit("rapids_first_cell_reference.py: expected exactly one RAPIDS_PACKAGES list")
     return text.split(marker)[0].strip("\n") + "\n"
 
+
+# Depends ONLY on the setup cell, so it still runs when the SDK step stops the notebook: the evidence ZIP stays downloadable.
+# The file is read when the button is clicked (marimo accepts a callable), so it is always the latest bytes on disk.
+EARLY_DOWNLOAD = '''def _read_evidence_zip():
+    path = OUT / f"{NOTEBOOK}-evidence.zip"
+    if not path.is_file():
+        raise FileNotFoundError("the evidence ZIP has not been written yet; run the cells above first")
+    return path.read_bytes()
+
+
+mo.vstack([
+    mo.md("**Evidence ZIP** - stays available even when a later cell stops (for example `DEPENDENCY_BLOCKED`). It is read when you click, so it is the latest file."),
+    mo.download(data=_read_evidence_zip, filename=f"{NOTEBOOK}-evidence.zip", mimetype="application/zip", label="Download evidence ZIP (latest, lost when the session ends)"),
+])'''
 
 SQL_PREVIEW = {"17-duckdb-marimo-sql": '''sql_preview = mo.sql(
     f"""
@@ -299,6 +390,13 @@ def render(name: str) -> str:
     body = rewrite_system_exit(rewrite_cell_imports(body, provided))
     body = EXIT_CLASS + "\n\n" + body
     cells = {"imports": imports_code, "body": body}  # ordered below
+    # The evidence object, output folder and every shared definition live in a SETUP cell of their own. The SDK bootstrap (which may stop the
+    # notebook) is the first statement of the next cell, so the evidence/download cell, which depends only on setup, still runs and offers the
+    # evidence ZIP when the SDK is missing, blocked or refused.
+    marker = "\natalla = require_sdk("
+    if ("\n" + body).count(marker) == 1:
+        cut = ("\n" + body).index(marker)
+        cells["setup"], cells["body"] = body[:max(cut - 1, 0)].rstrip("\n") + "\n", body[max(cut, 0):].lstrip("\n") if cut else body
     if name in NATIVE_TIERS:
         cells["bootstrap"] = (SRC / "native_deps.py").read_text().replace("@@DEPS_TIERS@@", repr(NATIVE_TIERS[name]))
     elif gpu:
@@ -314,10 +412,12 @@ def render(name: str) -> str:
         cells["stage"] = stage
     if name in SQL_PREVIEW:
         cells["sql"] = SQL_PREVIEW[name]
+    if "setup" in cells:
+        cells["early"] = EARLY_DOWNLOAD
     cells["view"] = view_code(bool(stage_file), name in SQL_PREVIEW)
     cells["gate"] = ('if ev.data["status"] == "FAILED":\n'
                      '    raise RuntimeError("notebook status FAILED; see the evidence cell above: " + ", ".join(ev.failed_checks()))')
-    order = [k for k in ("imports", "bootstrap", "body", "stage", "sql", "view", "gate") if k in cells]
+    order = [k for k in ("imports", "bootstrap", "setup", "early", "body", "stage", "sql", "view", "gate") if k in cells]
     scopes = {k: scope_of(cells[k]) for k in order}
     defined = {k: public(scopes[k].bound) for k in order}
     defined["title"] = {"mo"}
@@ -352,8 +452,7 @@ def render(name: str) -> str:
 def render_paste(name: str) -> str:
     """Ordinary sequential `# %%` script: the body with the shared prelude substituted in place and every cell marker kept.
     No marimo, no main function, guard or app.run."""
-    pins = json.loads((SRC / "pins.json").read_text())
-    prelude = (SRC / "prelude.py").read_text().replace("@@SDK_PIN@@", pins["SDK_PIN"]).strip("\n")
+    prelude = full_prelude(name).strip("\n")
     body = (SRC / f"{name}.body.py").read_text()
     marker = "\n# @@PRELUDE@@\n"
     if body.count(marker) != 1:

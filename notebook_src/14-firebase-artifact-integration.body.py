@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
 ev = Evidence(NOTEBOOK, "offline Firebase registration payload; emulator registration only when requested", OUT)
@@ -108,7 +109,7 @@ if not HANDOFF.is_file():
     ev.note("No notebook-13 hand-off found; building a fixture run so the builder can still be tested. "
             "Run notebook 13 first (same ATALLA_OUTPUT_DIR) for a real PAYLOAD_READY.")
     os.environ.setdefault("ATALLA_CPU_ONLY", "1")
-    atalla = require_sdk(ev, OUTPUT_ROOT)
+    atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)
     import csv
 
     from atalla import Dataset, Pipeline

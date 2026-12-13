@@ -68,6 +68,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     # It provides: output-directory confinement, a sanitizer, an evidence writer, and the
     # `atalla-ai` bootstrap that fails with `DEPENDENCY_BLOCKED` instead of a bare ImportError.
 
+    import ast
     pass  # provided by the imports cell
     pass  # provided by the imports cell
     pass  # provided by the imports cell
@@ -90,7 +91,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "50f241a67b2be1bd91219e1c32c19a39bc388a93"  # immutable commit this notebook set was validated against
+    SDK_PIN = "ccde6fac37b7db810cdaf9bf3c592b69c679e921"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -240,6 +241,25 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
                 "memory": memory}
 
 
+    def own_source_normalized_sha256():
+        """Hash of the notebook's executable code that survives marimo's export formatting (wrapped signatures, decorators, empty cells).
+
+        Found necessary on 2026-12-13: the file exported from molab is formatted differently from the committed app although every cell body is
+        identical. Comparing normalized cell bodies shows that without claiming byte identity. ``None`` when the source file is not readable."""
+        try:
+            tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        except (NameError, OSError, SyntaxError, UnicodeDecodeError):
+            return None
+        cells = []
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and any(ast.unparse(d).startswith("app.cell") for d in node.decorator_list):
+                code = "\n".join(ast.unparse(item) for item in node.body if not isinstance(item, ast.Return))
+                if code.strip():
+                    cells.append(code)
+        text = "\n#-- cell --\n".join(cells) if cells else ast.unparse(tree)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
     def own_source_sha256():
         try:
             return sha256_file(__file__)  # absent when a notebook is pasted into molab cells
@@ -256,7 +276,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             self.data = {
                 "schema": EVIDENCE_SCHEMA, "notebook": notebook, "scope": scope,
                 "started_utc": utc_now(), "ended_utc": None, "environment": environment_info(),
-                "notebook_source_sha256": own_source_sha256(), "sdk": None,
+                "notebook_source_sha256": own_source_sha256(), "notebook_source_normalized_sha256": own_source_normalized_sha256(), "sdk": None,
                 "backend": {"requested": "cpu", "actual": "cpu"}, "gpu": False, "status": "NOT_RUN",
                 "checks": [], "skipped": [], "artifacts": [], "inputs": [], "errors": [], "notes": [],
                 "limits": [], "extra": {},
@@ -641,8 +661,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return {**result, "ok": True, "unmet": []}
 
 
-    def require_sdk(ev: Evidence, output_root: Path):
-        """Return the verified ``atalla`` module, or write DEPENDENCY_BLOCKED evidence and stop (exit code 2)."""
+    def require_sdk_vcs(ev: Evidence, output_root: Path):
+        """Developer mode (ATALLA_SDK_REF or ATALLA_STRICT_PROVENANCE=1): strict VCS-commit verification. Returns the verified ``atalla`` module,
+        or writes DEPENDENCY_BLOCKED evidence and stops (exit code 2)."""
         reference, code, problem = requested_ref()  # validated FIRST: no import, no install on a bad request
         explicit = "ATALLA_SDK_REF" in os.environ
         strict = os.environ.get("ATALLA_STRICT_PROVENANCE") == "1" or explicit

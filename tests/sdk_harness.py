@@ -49,7 +49,7 @@ else:
     OUT, _ = ns["prepare_output"]("t", out)
     ev = ns["Evidence"]("t", "scope", OUT)
     try:
-        ns["require_sdk"](ev, out)
+        ns["require_sdk_vcs"](ev, out)
         result["exit"] = None
     except SystemExit as stop:
         result["exit"] = stop.code

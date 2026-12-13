@@ -18,6 +18,13 @@ OTHER = "b" * 40
 
 
 def run(tmp_path, paths, call="identity", **spec):
+    if call == "require":  # molab has `packaging` preinstalled; the hermetic `-S` run gets a private copy of it only
+        import packaging, shutil
+
+        shim = tmp_path / "packaging-only"
+        if not shim.exists():
+            shutil.copytree(Path(packaging.__file__).parent, shim / "packaging")
+        paths = [*paths, shim]
     spec = {"paths": [str(p) for p in paths], "prelude": str(ROOT / "notebook_src" / "prelude.py"), "pin": PIN,
             "out": str(tmp_path / "out"), "call": call, **spec}
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "CUDA_VISIBLE_DEVICES": "",
@@ -175,9 +182,8 @@ def test_authorized_install_stages_swaps_and_verifies_the_commit(tmp_path):
     assert got["exit"] is None and got["sdk"]["verified"] and got["sdk"]["release_verified"]
     assert got["sdk"]["provenance"]["commit_verified"] is True
     (command,) = got["calls"]
-    assert "--target" in command and f"git+https://github.com/Atalla-AI/atalla@{PIN}" in command[-1]
-    assert f"_sdk/{PIN}/atalla/__init__.py" in got["tree"]  # the full commit names the folder
-    assert not any(".staging" in item for item in got["tree"])
+    assert "--no-deps" in command and "--target" not in command and f"git+https://github.com/Atalla-AI/atalla@{PIN}" in command[-1]
+    assert not any(item.startswith("_sdk") for item in got["tree"])  # installed in place: no separate target folder
 
 
 def test_a_valid_override_selects_that_commit_and_uppercase_is_normalized(tmp_path):
@@ -186,11 +192,10 @@ def test_a_valid_override_selects_that_commit_and_uppercase_is_normalized(tmp_pa
     assert got["exit"] is None and got["calls"][0][-1].endswith(f"@{OTHER}")
 
 
-def test_failed_install_is_reported_sanitized_and_leaves_nothing_behind(tmp_path):
+def test_failed_install_is_reported_sanitized(tmp_path):
     got = run(tmp_path, [], call="require", env=INSTALL_ENV, pip={"mode": "fail"})
     assert got["exit"] == 2 and got["errors"][0]["code"] == "SDK_INSTALL_FAILED"
     assert got["errors"][0]["install_exit_code"] == 1 and "ghp_" not in json.dumps(got["errors"])
-    assert not any(item.startswith("_sdk/") and item.count("/") > 0 for item in got["tree"])
 
 
 def test_install_of_the_wrong_commit_is_not_accepted(tmp_path):
@@ -205,22 +210,3 @@ def test_an_unverifiable_installed_wheel_is_not_a_fallback_for_a_requested_pin(t
     assert got["exit"] == 2 and got["errors"][0]["code"] == "SDK_PROVENANCE_UNKNOWN" and got["calls"] == []
     failed = run(tmp_path, [wheel], call="require", env={**INSTALL_ENV, "ATALLA_SDK_REF": PIN}, pip={"mode": "fail"})
     assert failed["exit"] == 2 and failed["errors"][0]["code"] == "SDK_INSTALL_FAILED"
-
-
-def test_stale_target_is_replaced_and_a_symlink_is_never_followed(tmp_path):
-    out = tmp_path / "out"
-    stale = out / "_sdk" / PIN
-    stale.mkdir(parents=True)
-    (stale / "junk.txt").write_text("old")
-    got = run(tmp_path, [], call="require", env=INSTALL_ENV, pip={"mode": "ok", "commit": PIN})
-    assert got["exit"] is None and f"_sdk/{PIN}/junk.txt" not in got["tree"]
-    # a symlink in the target position must be unlinked, and what it points to left intact
-    keep = tmp_path / "keep"
-    keep.mkdir()
-    (keep / "precious.txt").write_text("data")
-    link = out / "_sdk" / OTHER
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(keep, target_is_directory=True)
-    again = run(tmp_path, [], call="require", env={**INSTALL_ENV, "ATALLA_SDK_REF": OTHER},
-                pip={"mode": "ok", "commit": OTHER})
-    assert again["exit"] is None and (keep / "precious.txt").read_text() == "data"

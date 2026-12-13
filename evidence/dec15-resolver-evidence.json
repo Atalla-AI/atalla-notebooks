@@ -1,0 +1,75 @@
+{
+  "schema": "atalla.dec15-resolver-evidence/1",
+  "method": "pip 26.3 `install --dry-run --report` (metadata only, nothing installed) against an emulated molab site built from the 384-package pip list of the 2026-12-13 snapshot; verification of each plan against the declared requirements of every kept package, extras chains expanded; constrain and re-resolve.",
+  "limits": "emulated environment from metadata, not a molab run; the index changes over time; says nothing about GPU execution",
+  "tiers": {
+    "cupy": {
+      "requested": "cupy-cuda13x",
+      "status": "OK",
+      "rounds": 1,
+      "changed_preinstalled": [],
+      "added_count": 1,
+      "resolver_message_tail": null
+    },
+    "cuvs": {
+      "requested": "cuvs-cu13",
+      "status": "OK",
+      "rounds": 2,
+      "changed_preinstalled": [],
+      "added_count": 7,
+      "resolver_message_tail": null
+    },
+    "cudf": {
+      "requested": "cudf-cu13",
+      "status": "BLOCKED",
+      "rounds": 2,
+      "changed_preinstalled": null,
+      "added_count": null,
+      "resolver_message_tail": "ERROR: Cannot install cudf-cu13==25.10.0, cudf-cu13==25.12.0, cudf-cu13==26.2.0, cudf-cu13==26.2.1, cudf-cu13==26.4.0, cudf-cu13==26.6.0, cudf-cu13==26.8.0 and cudf-cu13==26.8.1 because these package versions have conflicting dependencies.\nERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts\n"
+    },
+    "cudf-polars": {
+      "requested": "cudf-polars-cu13",
+      "status": "BLOCKED",
+      "rounds": 2,
+      "changed_preinstalled": null,
+      "added_count": null,
+      "resolver_message_tail": "ERROR: Cannot install cudf-polars-cu13==25.10.0, cudf-polars-cu13==25.12.0, cudf-polars-cu13==26.10.0, cudf-polars-cu13==26.10.2, cudf-polars-cu13==26.2.0, cudf-polars-cu13==26.2.1, cudf-polars-cu13==26.4.0, cudf-polars-cu13==26.6.0, cudf-polars-cu13==26.8.0 and cudf-polars-cu13==26.8.1 because these package versions have conflicting dependencies.\nERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts\n"
+    },
+    "cuml": {
+      "requested": "cuml-cu13",
+      "status": "BLOCKED",
+      "rounds": 3,
+      "changed_preinstalled": null,
+      "added_count": null,
+      "resolver_message_tail": "ERROR: Cannot install cuml-cu13==26.10.0, cuml-cu13==26.12.0 and cuml-cu13==26.8.0 because these package versions have conflicting dependencies.\nERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts\n"
+    },
+    "cugraph": {
+      "requested": "cugraph-cu13",
+      "status": "BLOCKED",
+      "rounds": 2,
+      "changed_preinstalled": null,
+      "added_count": null,
+      "resolver_message_tail": "ERROR: Cannot install cugraph-cu13 because these package versions have conflicting dependencies.\nERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts\n"
+    },
+    "dask-cudf": {
+      "requested": "dask-cudf-cu13",
+      "status": "BLOCKED",
+      "rounds": 2,
+      "changed_preinstalled": null,
+      "added_count": null,
+      "resolver_message_tail": "ERROR: Cannot install dask-cudf-cu13==25.10.0, dask-cudf-cu13==25.12.0, dask-cudf-cu13==26.2.0, dask-cudf-cu13==26.2.1, dask-cudf-cu13==26.4.0, dask-cudf-cu13==26.6.0, dask-cudf-cu13==26.8.0 and dask-cudf-cu13==26.8.1 because these package versions have conflicting dependencies.\nERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts\n"
+    },
+    "rmm": {
+      "requested": "rmm-cu13",
+      "status": "OK",
+      "rounds": 1,
+      "changed_preinstalled": [],
+      "added_count": [
+        "rmm-cu13==26.12.0",
+        "librmm-cu13==26.12.0",
+        "rapids-logger==0.3.0"
+      ],
+      "resolver_message_tail": null
+    }
+  }
+}

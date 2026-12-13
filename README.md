@@ -6,7 +6,7 @@ They come in **two formats**; the numbering does not tell you which.
 | Range | Format | Source of truth | May be edited? |
 | --- | --- | --- | --- |
 | 00–08 | historical molab validation notebooks, copied **byte for byte** from the 2026-12-12 molab export. 00 and 07 are native `marimo.App` wrappers; 01–06 and 08 are plain scripts. | the files themselves, pinned by SHA-256 in `NOTEBOOK_MANIFEST.json` | **No.** A test fails if a byte changes. |
-| 09–15 | marimo apps (Python 3.13): title, imports, [opt-in RAPIDS first cell in 09 and 13], Atalla checks, [GPU stage in 09], evidence download, status gate | `notebook_src/` (shared prelude + one body each + `rapids_first_cell.py`), composed by `scripts/build_marimo_notebooks.py` | edit `notebook_src/`, rebuild |
+| 09–15 | marimo apps (Python 3.13): title, imports, [opt-in dependency cell in 10-13, 16, 18; isolated RAPIDS first cell in 09], Atalla checks, [GPU stage in 09], evidence download, status gate | `notebook_src/` (shared prelude + one body each + `rapids_first_cell.py`), composed by `scripts/build_marimo_notebooks.py` | edit `notebook_src/`, rebuild |
 
 Not all sixteen are GUI notebooks and not all are GUI-free. `scripts/build_notebooks.py` (which once rewrote
 everything as marimo apps) is retired.
@@ -49,36 +49,47 @@ python3.13 scripts/run_notebooks.py --output-dir atalla-output  # laptop/CI: Ata
 A notebook can be `DEPENDENCY_BLOCKED`, `GPU_UNAVAILABLE`, `FAILED`, … and says so; `PASS` is always scoped
 to the checks listed in its evidence.
 
-### Cells, the GPU first cell and lost output
+### Cells, the GPU dependency cell and lost output
 
 * Every notebook: title, imports (the founder's import block, verbatim from `notebook_src/rapids_first_cell_reference.py`),
-  the Atalla checks, an evidence cell with **download buttons** and a status gate. Notebooks 09 and 13 additionally carry the
-  **RAPIDS first cell** (`notebook_src/rapids_bootstrap.py`) directly after the imports; 09 also has a GPU stage cell.
-  10, 11, 12, 14 and 15 start no GPU process and install nothing (10/11/12 GPU phases are not implemented yet).
-* The first cell is **opt-in**: set `ATALLA_ENABLE_GPU=1` (or `ATALLA_ENGINE=gpu`) once, before opening the notebook. It never runs
-  with `ATALLA_CPU_ONLY=1`. It checks `nvidia-smi`, builds a venv in the system temp folder, turns the pip dry-run report into a
-  hash-pinned requirements file and installs exactly that, runs the founder's seven probes, and exposes `rapids_python`.
-  Differences from the founder's reference script are listed at the top of the cell. The resolution and the freeze describe **that
-  session only** - they are not a lock for other sessions. Cuvs is not part of it.
-* Notebook 09's GPU stage runs the founder's validated cuDF/CuPy/RMM/cuDF-Polars/Dask-cuDF/cuML/cuGraph cross-check (embedded as
-  `notebook_src/gpu_stage_09_child.py`) in `rapids_python`, links it to the CPU evidence by dataset SHA-256, CPU evidence hash, SDK pin and
-  child hash, and then runs the SDK's RAPIDS worker (`atalla-ai >= 0.1.0a3`) for `dedupe_exact` and `filter` against the same pipeline on the
-  CPU. Evidence: `rapids-integration/rapids-integration.json` (`atalla.rapids-integration/2`; the founder's /1 files remain valid history).
+  the Atalla checks, an evidence cell with **download buttons** and a status gate.
+* **Notebooks 10, 11, 12, 13, 16 and 18 carry the molab-native dependency cell** (`notebook_src/native_deps.py`) directly after the imports.
+  It is an ordinary Python cell: no virtual environment, no uv environment, no `--target` folder, no custom launcher, no library-path edits.
+  It is **opt-in** (`ATALLA_ENABLE_GPU=1` or `ATALLA_ENGINE=gpu`, set once before opening the notebook) and never runs with `ATALLA_CPU_ONLY=1`.
+  1. It reads what molab preinstalled and **reuses** every requested package that is already installed.
+  2. For the rest it asks pip's own resolver (`pip install --dry-run --report`) what is needed.
+  3. It **verifies that plan against the declared requirements of everything that stays installed**, including pins that arrive through
+     extras (torch pins `cuda-toolkit==13.0.2`, whose `nvjitlink` extra pins `nvidia-nvjitlink==13.0.88.*`; pip does not check that chain).
+     A violated requirement becomes a constraint and pip resolves again; if no plan keeps everything, the cell reports
+     `DEPENDENCY_BLOCKED` with the resolver's message and installs **nothing**.
+  4. It installs exactly the verified plan (`--no-deps --require-hashes --only-binary=:all:`, hashes from the resolver report, index hosts
+     allow-listed), compares `pip check` before and after, and probes in a fresh process (this kernel never imports a GPU library).
+  What it can install (checked in a dry run against the molab snapshot of 2026-12-13): **CuPy** (adds only `cupy-cuda13x`) and **cuVS 26.6**
+  (adds seven packages). It cannot install cuDF, cuDF-Polars, Dask-cuDF, cuML or cuGraph without breaking molab's declared pins - see
+  [docs/MOLAB_NATIVE_DEPENDENCIES.md](docs/MOLAB_NATIVE_DEPENDENCIES.md). Those are reported, not forced.
+  GPU work then runs in a fresh worker process of the SDK in the same environment (`ATALLA_RAPIDS_PYTHON=current`).
+  Recovery needs no switch: an installed package is reused, so re-running only repeats the probes.
+* **Notebook 09 keeps its historical isolated-environment first cell** (`notebook_src/rapids_bootstrap.py`: venv in the system temp folder,
+  hash-pinned cuDF stack, the founder's seven probes). It is the only place the full cuDF/cuML/cuGraph cross-check can run, and it is not part
+  of the molab-native design. Notebook 09's GPU stage runs the founder's validated cross-check (`notebook_src/gpu_stage_09_child.py`)
+  in that interpreter and then the SDK worker's cuDF `dedupe_exact` and `filter`.
+* GPU stages of 10-13, 16 and 18 write `rapids-integration/rapids-integration.json` (`atalla.rapids-integration/2`); operations name the
+  backend that actually ran (`cupy-gpu`, `cuvs-gpu`), what could not run is listed under `not_run` with a reason, and nothing is a pass without a
+  GPU result equal to the CPU result. No GPU run of any of this has been recorded yet.
 * Marimo output disappears with the session; download the ZIPs from the last cell. Notebooks 14 and 15 read earlier notebooks' evidence
   from `ATALLA_OUTPUT_DIR`: run 09-15 in one session or give 15 `ATALLA_EVIDENCE_PATHS`.
-* `scripts/run_notebooks.py` and the tests run the cells without the marimo UI; the bootstrap cell is inert there, and the launcher
-  refuses to run it when a GPU is requested and allowed.
+* `scripts/run_notebooks.py` and the tests run the cells without the marimo UI; the dependency cell is inert there.
 
-### SDK dependency (the notebook-09 failure, fixed)
+### SDK dependency
 
-The earlier notebook 09 skipped installing the SDK and then crashed with `ModuleNotFoundError: atalla`.
-Now every SDK notebook first verifies that the importable `atalla` is the `atalla-ai` distribution with the
-expected API. If not, it writes `DEPENDENCY_BLOCKED` evidence, prints a reproducible command and stops (exit status 2 under `run_notebooks.py`). **Nothing is installed unless you set `ATALLA_ALLOW_INSTALL=1`**, which installs the pinned commit
-(`da38f6dd77a49027ef78b1947887c57e5e31da5a`, override with `ATALLA_SDK_REF=<40-hex>`) with `pip --target` into `<output>/_sdk/`; never the
-system Python.
+Every SDK notebook first verifies that the importable `atalla` is the `atalla-ai` distribution with the expected API. If not, it writes
+`DEPENDENCY_BLOCKED` evidence, prints a reproducible command and stops (exit status 2 under `run_notebooks.py`). **Nothing is installed unless
+you set `ATALLA_ALLOW_INSTALL=1`**, which runs `pip install --no-deps` of the pinned commit (`notebook_src/pins.json`; override with
+`ATALLA_SDK_REF=<40-hex>`) into the notebook's own environment - no target folder - and then checks that every requirement of the SDK is
+already met by the installed packages (molab's preinstalled polars, pyarrow, duckdb, pydantic, sqlglot, typer and PyYAML meet them). Unmet
+requirements are reported as `SDK_REQUIREMENTS_UNMET`, not installed behind your back.
 
-    python3.13 -m pip install --target ./sdk "atalla-ai @ git+https://github.com/Atalla-AI/atalla@da38f6dd77a49027ef78b1947887c57e5e31da5a"
-    PYTHONPATH=./sdk python3.13 09-data-profiling-and-quality.py
+    python3.13 -m pip install --no-deps "atalla-ai @ git+https://github.com/Atalla-AI/atalla@<pinned commit>"
 
 ### Configuration
 

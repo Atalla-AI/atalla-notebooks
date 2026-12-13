@@ -89,6 +89,8 @@ def test_legacy_format_discrepancy_is_documented():
 
 # --- marimo contract for 09-15 ---------------------------------------------------------------
 REFERENCE = (ROOT / "notebook_src" / "rapids_first_cell_reference.py").read_text()
+NATIVE_TIERS = {"10-deduplication-and-privacy": ("cupy",), "11-embedding-similarity-and-cuvs": ("cupy", "cuvs"), "12-ai-training-dataset-preparation": ("cupy",),
+                "13-atalla-sdk-end-to-end": ("cupy",), "16-rapids-preflight": ("cupy", "cuvs"), "18-gpu-benchmark": ("cupy",)}
 GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "10-deduplication-and-privacy": 7, "11-embedding-similarity-and-cuvs": 7,
                  "12-ai-training-dataset-preparation": 7, "13-atalla-sdk-end-to-end": 6, "16-rapids-preflight": 7, "18-gpu-benchmark": 7}  # name -> number of cells
 
@@ -117,9 +119,23 @@ def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
     for statement in [l for l in REFERENCE.split("RAPIDS_PACKAGES = [")[0].splitlines() if l.strip()]:
         assert statement in imports_src.replace("\n    ", "\n"), statement  # founder's imports, verbatim
     has_bootstrap = any("def rapids_bootstrap" in s for s in sources)
-    assert has_bootstrap == (path.stem in GPU_NOTEBOOKS), "only GPU notebooks carry the RAPIDS first cell"
+    has_native = any("def deps_plan" in s for s in sources)
+    assert has_bootstrap == (path.stem == "09-data-profiling-and-quality"), "only 09 keeps the isolated-environment first cell"
+    assert has_native == (path.stem in NATIVE_TIERS), "10-13, 16 and 18 carry the molab-native dependency cell"
+    assert not (has_bootstrap and has_native)
     assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 6 if path.stem == "17-duckdb-marimo-sql" else 5)  # 17 has the marimo SQL preview cell
-    if has_bootstrap:
+    if has_native:
+        boot = sources[2]
+        assert "def deps_plan" in boot and "NotebookExit" in sources[3]
+        code_only = "\n".join(line.split(" # ")[0] for line in boot.splitlines() if not line.strip().startswith("#"))
+        for forbidden in ("venv", "virtualenv", "uv ", "--target", "PYTHONPATH", "LD_LIBRARY_PATH", "ctypes", "dlopen", "def main", "__main__"):
+            assert forbidden not in code_only, forbidden
+        for required in ("--no-deps", "--require-hashes", "--only-binary=:all:", "ATALLA_ENABLE_GPU", "pip check", "DEPENDENCY_BLOCKED", "cupy-cuda13x", "cuvs-cu13"):
+            assert required in boot, required
+        for tier in NATIVE_TIERS[path.stem]:
+            assert repr(tier) in boot
+        assert "cudf-cu13" not in boot.split("DEPS_TIER_PACKAGES")[1].split("}")[0]  # cuDF is not an installable tier here
+    elif has_bootstrap:
         assert "def rapids_bootstrap" in sources[2] and "NotebookExit" in sources[3]  # bootstrap precedes every other cell
         boot = sources[2]
         for probe in ("import cupy as c; assert int(c.arange(10).sum()) == 45", "import cudf,cugraph;", "GPUEngine(raise_on_fail=True)"):
@@ -316,7 +332,7 @@ def test_truly_absent_sdk_is_dependency_blocked_with_a_reproducible_command(name
     done = run_isolated(name, tmp_path, "")
     assert done.returncode == 2, done.stdout + done.stderr
     assert "DEPENDENCY_BLOCKED [SDK_NOT_IMPORTABLE]" in done.stdout
-    assert "pip install --target" in done.stdout and "ATALLA_ALLOW_INSTALL=1" in done.stdout
+    assert "pip install --no-deps" in done.stdout and "--target" not in done.stdout and "ATALLA_ALLOW_INSTALL=1" in done.stdout
     evidence = blocked_evidence(name, tmp_path)
     assert evidence["status"] == "DEPENDENCY_BLOCKED" and evidence["errors"][0]["type"] == "DependencyBlocked"
     assert evidence["errors"][0]["code"] == "SDK_NOT_IMPORTABLE" and evidence["sdk"]["verified"] is False

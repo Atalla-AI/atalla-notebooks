@@ -5,7 +5,8 @@
 # `aggregate`.
 #
 # * CPU: Polars, one warm-up plus `ATALLA_BENCH_REPS` timed runs (default 5), median and p95.
-# * GPU (`ATALLA_ENABLE_GPU=1`, molab only): the same operations through the SDK RAPIDS worker. Every timed run is
+# * GPU (`ATALLA_ENABLE_GPU=1`, molab only): `dedupe_exact` on CuPy through the SDK RAPIDS worker (filter and aggregate need cuDF, which cannot be
+#   added to molab's environment, so they are listed as not run). Every timed run is
 #   **end to end** - interpreter start, Parquet write and read, the GPU work with a device synchronization, the result
 #   Parquet and the hash checks - because that is what a pipeline pays. The worker's own reported seconds are kept
 #   separately. A GPU result only counts when it equals the CPU result.

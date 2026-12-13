@@ -43,6 +43,19 @@ RAPIDS_NOTE = """\
 > `notebook_src/rapids_first_cell_reference.py`. Everything is lost when the session ends: download the
 > evidence ZIPs from the last cell before closing it.
 """
+NATIVE_NOTE = """\
+
+> **GPU (opt-in, molab's own environment).** Nothing GPU-related runs unless you set `ATALLA_ENABLE_GPU=1` (or
+> `ATALLA_ENGINE=gpu`) once before opening the notebook, and never when `ATALLA_CPU_ONLY=1`. With the opt-in, the
+> dependency cell uses the interpreter this notebook already runs in and its own `pip`: no virtual environment, no
+> `--target` folder, no launcher. It reuses every compatible preinstalled package, asks pip's resolver what the extra
+> GPU packages need, **verifies that plan against everything that stays installed** (including pins that arrive through
+> extras, such as torch's `cuda-toolkit==13.0.2`) and installs only the verified additions - or reports
+> `DEPENDENCY_BLOCKED` and installs nothing. GPU work then runs in a fresh worker process of the SDK that imports the GPU
+> libraries, so this kernel never loads them. cuDF, cuML, cuGraph, Dask-cuDF and cuDF-Polars cannot be added to molab's
+> environment without breaking its declared pins; they are not used here. Everything is lost when the session ends:
+> download the evidence ZIPs from the last cell before closing it.
+"""
 CPU_NOTE = """\
 
 > **CPU only.** This notebook installs nothing and starts no GPU process. Everything is lost when the session
@@ -212,6 +225,9 @@ def md_literal(text: str) -> str:
 # --- rendering ---------------------------------------------------------------------------------------
 GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "10-deduplication-and-privacy", "11-embedding-similarity-and-cuvs",
                  "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end", "16-rapids-preflight", "18-gpu-benchmark"}  # these carry the RAPIDS first cell
+NATIVE_TIERS = {"10-deduplication-and-privacy": ("cupy",), "11-embedding-similarity-and-cuvs": ("cupy", "cuvs"),
+                "12-ai-training-dataset-preparation": ("cupy",), "13-atalla-sdk-end-to-end": ("cupy",),
+                "16-rapids-preflight": ("cupy", "cuvs"), "18-gpu-benchmark": ("cupy",)}  # molab-native dependency cell (no venv)
 GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py", "10-deduplication-and-privacy": "gpu_stage_10.py",
              "11-embedding-similarity-and-cuvs": "gpu_stage_11.py", "12-ai-training-dataset-preparation": "gpu_stage_12.py",
              "16-rapids-preflight": "gpu_stage_16.py", "18-gpu-benchmark": "gpu_stage_18.py"}  # extra GPU cell after the Atalla cell
@@ -280,7 +296,9 @@ def render(name: str) -> str:
     body = rewrite_system_exit(rewrite_cell_imports(body, provided))
     body = EXIT_CLASS + "\n\n" + body
     cells = {"imports": imports_code, "body": body}  # ordered below
-    if gpu:
+    if name in NATIVE_TIERS:
+        cells["bootstrap"] = (SRC / "native_deps.py").read_text().replace("@@DEPS_TIERS@@", repr(NATIVE_TIERS[name]))
+    elif gpu:
         cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
     if stage_file:
         stage = (SRC / stage_file).read_text()
@@ -307,7 +325,7 @@ def render(name: str) -> str:
                 raise SystemExit(f"{name}: {n!r} is defined by both the {seen[n]} and {key} cells")
             seen[n] = key
     out = ['import marimo\n\n__generated_with = "%s"\napp = marimo.App(width="medium", auto_download=["html"])\n\n\n' % MARIMO_VERSION]
-    out.append("@app.cell(hide_code=True)\ndef _():\n    import marimo as mo\n\n    " + md_literal(intro + (RAPIDS_NOTE if gpu else CPU_NOTE))
+    out.append("@app.cell(hide_code=True)\ndef _():\n    import marimo as mo\n\n    " + md_literal(intro + (NATIVE_NOTE if name in NATIVE_TIERS else RAPIDS_NOTE if gpu else CPU_NOTE))
                + "\n    return (mo,)\n\n\n")
     for key in order:
         scope = scopes[key]

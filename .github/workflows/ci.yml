@@ -24,10 +24,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - name: Install pytest, NumPy and the pinned SDK commit
+      - name: Install pytest, NumPy and the pinned SDK release wheel (hash-checked against the pinned descriptor)
         run: |
-          pin=$(python -c "import json;print(json.load(open('notebook_src/pins.json'))['SDK_PIN'])")
-          python -m pip install "pytest>=9" numpy "atalla-ai @ git+https://github.com/Atalla-AI/atalla@${pin}"
+          python - <<'PY'
+          import hashlib, json, urllib.request
+          d = json.load(open("notebook_src/release_descriptor.json"))["descriptor"]["wheel"]
+          data = urllib.request.urlopen(d["url"], timeout=60).read()
+          assert hashlib.sha256(data).hexdigest() == d["sha256"], "release wheel does not match the pinned descriptor"
+          open(d["filename"], "wb").write(data)
+          open("wheel-name.txt", "w").write(d["filename"])
+          PY
+          python -m pip install "pytest>=9" numpy "./$(cat wheel-name.txt)"
       - run: python scripts/build_marimo_notebooks.py --check
       - run: python scripts/update_manifest.py --check
       - run: python -m py_compile [0-2][0-9]-*.py paste/*.py

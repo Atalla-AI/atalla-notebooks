@@ -154,7 +154,14 @@ def check_new_format(raw: dict, name: str) -> list[str]:
     if isinstance(sdk, dict) and sdk.get("commit") is not None and not COMMIT.match(str(sdk["commit"])):
         problems.append("sdk commit is not a 40-character hex string")
     levels = sdk.get("provenance") if isinstance(sdk, dict) else None
-    if isinstance(levels, dict):
+    if isinstance(sdk, dict) and sdk.get("mode") == "release-wheel":
+        if sdk.get("commit_verified") and not (isinstance(sdk.get("expected_commit"), str) and COMMIT.match(sdk["expected_commit"]) and sdk.get("verified")):
+            problems.append("contradiction: commit_verified without a pinned commit and a verified SDK")
+        if bool(sdk.get("release_verified")) != bool(sdk.get("verified") and sdk.get("artifact_verified") and sdk.get("commit_verified")):
+            problems.append("contradiction: release_verified disagrees with the artifact/commit levels")
+        if not (isinstance(sdk.get("wheel_sha256"), str) and SHA.match(sdk["wheel_sha256"])):
+            problems.append("release-wheel SDK record without a valid wheel sha256")
+    elif isinstance(levels, dict):
         if levels.get("commit_verified") and not (isinstance(sdk.get("commit"), str) and COMMIT.match(sdk["commit"])
                                                   and sdk["commit"] == sdk.get("expected_commit")):
             problems.append("contradiction: commit_verified without a matching recorded commit")
@@ -381,7 +388,10 @@ def gate_provenance(records):
             continue
         sdk = record["raw"].get("sdk")
         levels = sdk.get("provenance") if isinstance(sdk, dict) else None
-        if not isinstance(levels, dict):
+        if isinstance(sdk, dict) and sdk.get("mode") == "release-wheel":
+            if not (sdk.get("verified") and sdk.get("release_verified") and sdk.get("artifact_verified") and sdk.get("commit_verified")):
+                reasons.append(f"{name}: the release wheel is not verified against the pinned descriptor")
+        elif not isinstance(levels, dict):
             reasons.append(f"{name}: evidence has no SDK provenance record (historical or older format)")
         elif not (sdk.get("release_verified") and levels.get("commit_verified")):
             reasons.append(f"{name}: SDK is not commit-verified (install kind {sdk.get('install_kind')!r})")

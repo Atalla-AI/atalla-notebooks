@@ -24,11 +24,12 @@ if REQUESTED_ENGINE not in {"cpu", "gpu"}:
     raise SystemExit("ATALLA_ENGINE must be 'cpu' or 'gpu'")
 if REQUESTED_ENGINE == "cpu":
     os.environ.setdefault("ATALLA_CPU_ONLY", "1")
+ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
 ev = Evidence(NOTEBOOK, f"end-to-end SDK pipeline; requested engine={REQUESTED_ENGINE}", OUT)
 ev.set_backend(REQUESTED_ENGINE, "cpu", gpu=False)
-atalla = require_sdk(ev, OUTPUT_ROOT)
+atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)
 
 import csv
 import random

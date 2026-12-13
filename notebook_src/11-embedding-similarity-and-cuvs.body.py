@@ -20,11 +20,12 @@ NOTEBOOK = "11-embedding-similarity-and-cuvs"
 GPU_REQUESTED = os.environ.get("ATALLA_ENABLE_GPU") == "1"
 if not GPU_REQUESTED:
     os.environ.setdefault("ATALLA_CPU_ONLY", "1")
+ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
 ev = Evidence(NOTEBOOK, "vector top-k: CPU reference always; cuVS only when explicitly requested", OUT)
 ev.set_backend("gpu" if GPU_REQUESTED else "cpu", "cpu", gpu=False)
-atalla = require_sdk(ev, OUTPUT_ROOT)
+atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)
 
 import math
 import random

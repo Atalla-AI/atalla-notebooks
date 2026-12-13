@@ -21,11 +21,12 @@ NOTEBOOK = "09-data-profiling-and-quality"
 import csv
 import random
 
+ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
 ev = Evidence(NOTEBOOK, "cpu: SDK assess() on synthetic tickets, cross-checked with Polars and DuckDB", OUT)
 ev.set_backend("cpu", "cpu", gpu=False)
-atalla = require_sdk(ev, OUTPUT_ROOT)  # stops with DEPENDENCY_BLOCKED evidence if unusable
+atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)  # stops with DEPENDENCY_BLOCKED evidence if unusable
 print("SDK:", ev.data["sdk"])
 
 # %% [markdown]

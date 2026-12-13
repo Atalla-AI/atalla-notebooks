@@ -21,11 +21,12 @@ NOTEBOOK = "21-molab-dependency-plan"
 
 # %%
 os.environ.setdefault("ATALLA_CPU_ONLY", "1")
+ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
 ev = Evidence(NOTEBOOK, "Read-only dependency plans for this environment (pip dry run + canonical verifier; nothing installed)", OUT)
 ev.set_backend("cpu", "cpu", gpu=False)
-atalla = require_sdk(ev, OUTPUT_ROOT)
+atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)
 
 from atalla.compatibility import inventory as plan_inventory
 from atalla.compatibility import profiles as plan_profiles

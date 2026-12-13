@@ -277,6 +277,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     # It provides: output-directory confinement, a sanitizer, an evidence writer, and the
     # `atalla-ai` bootstrap that fails with `DEPENDENCY_BLOCKED` instead of a bare ImportError.
 
+    import ast
     pass  # provided by the imports cell
     pass  # provided by the imports cell
     pass  # provided by the imports cell
@@ -299,7 +300,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "50f241a67b2be1bd91219e1c32c19a39bc388a93"  # immutable commit this notebook set was validated against
+    SDK_PIN = "ccde6fac37b7db810cdaf9bf3c592b69c679e921"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -449,6 +450,25 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
                 "memory": memory}
 
 
+    def own_source_normalized_sha256():
+        """Hash of the notebook's executable code that survives marimo's export formatting (wrapped signatures, decorators, empty cells).
+
+        Found necessary on 2026-12-13: the file exported from molab is formatted differently from the committed app although every cell body is
+        identical. Comparing normalized cell bodies shows that without claiming byte identity. ``None`` when the source file is not readable."""
+        try:
+            tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        except (NameError, OSError, SyntaxError, UnicodeDecodeError):
+            return None
+        cells = []
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and any(ast.unparse(d).startswith("app.cell") for d in node.decorator_list):
+                code = "\n".join(ast.unparse(item) for item in node.body if not isinstance(item, ast.Return))
+                if code.strip():
+                    cells.append(code)
+        text = "\n#-- cell --\n".join(cells) if cells else ast.unparse(tree)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
     def own_source_sha256():
         try:
             return sha256_file(__file__)  # absent when a notebook is pasted into molab cells
@@ -465,7 +485,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             self.data = {
                 "schema": EVIDENCE_SCHEMA, "notebook": notebook, "scope": scope,
                 "started_utc": utc_now(), "ended_utc": None, "environment": environment_info(),
-                "notebook_source_sha256": own_source_sha256(), "sdk": None,
+                "notebook_source_sha256": own_source_sha256(), "notebook_source_normalized_sha256": own_source_normalized_sha256(), "sdk": None,
                 "backend": {"requested": "cpu", "actual": "cpu"}, "gpu": False, "status": "NOT_RUN",
                 "checks": [], "skipped": [], "artifacts": [], "inputs": [], "errors": [], "notes": [],
                 "limits": [], "extra": {},
@@ -850,8 +870,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return {**result, "ok": True, "unmet": []}
 
 
-    def require_sdk(ev: Evidence, output_root: Path):
-        """Return the verified ``atalla`` module, or write DEPENDENCY_BLOCKED evidence and stop (exit code 2)."""
+    def require_sdk_vcs(ev: Evidence, output_root: Path):
+        """Developer mode (ATALLA_SDK_REF or ATALLA_STRICT_PROVENANCE=1): strict VCS-commit verification. Returns the verified ``atalla`` module,
+        or writes DEPENDENCY_BLOCKED evidence and stops (exit code 2)."""
         reference, code, problem = requested_ref()  # validated FIRST: no import, no install on a bad request
         explicit = "ATALLA_SDK_REF" in os.environ
         strict = os.environ.get("ATALLA_STRICT_PROVENANCE") == "1" or explicit
@@ -889,14 +910,671 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         raise NotebookExit(2)
 
 
+    # ## Release bootstrap (generated; shared by every notebook that needs the SDK)
+    #
+    # Definitions only. The `rel_*` functions are the SDK's own release verifier (`atalla.compatibility.release`), copied verbatim by the
+    # generator, so they run BEFORE any SDK code is imported. Nothing here installs anything until `require_sdk` is called with the visible opt-in.
+
+    pass  # provided by the imports cell
+    pass  # provided by the imports cell
+    import importlib.metadata as _importlib_metadata
+    import importlib.util as _importlib_util
+    pass  # provided by the imports cell
+    pass  # provided by the imports cell
+    pass  # provided by the imports cell
+    pass  # provided by the imports cell
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    pass  # provided by the imports cell
+    pass  # provided by the imports cell
+    try:
+        from packaging.markers import InvalidMarker, UndefinedComparison, UndefinedEnvironmentName
+        from packaging.requirements import InvalidRequirement, Requirement
+        from packaging.utils import canonicalize_name, parse_wheel_filename
+        from packaging.version import InvalidVersion, Version
+        REL_PACKAGING_OK = True
+    except ImportError:
+        REL_PACKAGING_OK = False
+
+    REL_DESCRIPTOR_SCHEMA = 'atalla.release-descriptor/1'
+    REL_MANIFEST_SCHEMA = 'atalla.release-manifest/1'
+    REL_PROVENANCE_SCHEMA = 'atalla.release-provenance/1'
+    REL_REPOSITORY = 'Atalla-AI/atalla'
+    REL_PACKAGE = 'atalla-ai'
+    REL_SHA256 = re.compile('^[0-9a-f]{64}$')
+    REL_COMMIT = re.compile('^[0-9a-f]{40}$')
+    REL_TAG = re.compile('^v\\d+\\.\\d+\\.\\d+-(alpha|beta|rc)\\.\\d+$')
+    REL_DOWNLOAD_HOSTS = ('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com')
+    REL_MAX_WHEEL_BYTES = 20000000
+    REL_MAX_MANIFEST_BYTES = 1000000
+    REL_MAX_UNPACKED_BYTES = 80000000
+    REL_MAX_MEMBERS = 5000
+
+    class RelReleaseError(Exception):
+        """A release check failed; ``code`` is stable and safe to show."""
+
+        def __init__(self, code: str, message: str):
+            super().__init__(f'{code}: {message}')
+            self.code, self.message = (code, message)
+
+    def rel_sha256_bytes(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    def rel_sha256_path(path: Path) -> str:
+        digest = hashlib.sha256()
+        with open(path, 'rb') as handle:
+            for block in iter(lambda: handle.read(1 << 20), b''):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def rel_validate_descriptor(descriptor) -> list[str]:
+        """Structural problems of a pinned release descriptor (empty list means well formed; it does not mean authentic)."""
+        if not isinstance(descriptor, dict):
+            return ['descriptor is not an object']
+        problems = []
+        if descriptor.get('schema') != REL_DESCRIPTOR_SCHEMA:
+            problems.append('schema')
+        if descriptor.get('repository') != REL_REPOSITORY:
+            problems.append('repository')
+        if descriptor.get('package') != REL_PACKAGE:
+            problems.append('package')
+        tag = descriptor.get('tag')
+        if not isinstance(tag, str) or not REL_TAG.match(tag):
+            problems.append('tag')
+        if not isinstance(descriptor.get('commit'), str) or not REL_COMMIT.match(descriptor['commit']):
+            problems.append('commit must be a full 40-hex SHA')
+        try:
+            Version(str(descriptor.get('version')))
+        except InvalidVersion:
+            problems.append('version')
+        wheel, manifest = (descriptor.get('wheel'), descriptor.get('manifest'))
+        if not isinstance(wheel, dict) or not isinstance(manifest, dict):
+            return problems + ['wheel/manifest blocks']
+        for label, block in (('wheel', wheel), ('manifest', manifest)):
+            if not isinstance(block.get('sha256'), str) or not REL_SHA256.match(block['sha256']):
+                problems.append(f'{label}.sha256')
+            url = block.get('url')
+            if not isinstance(url, str) or not rel_allowed_url(url, first=True):
+                problems.append(f'{label}.url must be an https GitHub release asset URL')
+            elif isinstance(tag, str) and f'/releases/download/{tag}/' not in url:
+                problems.append(f'{label}.url does not belong to the pinned tag')
+            if not isinstance(block.get('filename'), str) or '/' in block['filename'] or (not block['filename']):
+                problems.append(f'{label}.filename')
+            elif isinstance(url, str) and (not url.endswith('/' + block['filename'])):
+                problems.append(f'{label}.url does not end with its filename')
+        if not isinstance(wheel.get('size'), int) or not 0 < wheel['size'] <= REL_MAX_WHEEL_BYTES:
+            problems.append('wheel.size')
+        for key in ('record_sha256', 'rows_sha256'):
+            if not isinstance(wheel.get(key), str) or not REL_SHA256.match(wheel[key]):
+                problems.append(f'wheel.{key}')
+        if isinstance(wheel.get('filename'), str):
+            try:
+                name, version, _, tags = parse_wheel_filename(wheel['filename'])
+                if canonicalize_name(name) != REL_PACKAGE or str(version) != str(descriptor.get('version')):
+                    problems.append('wheel filename does not match package/version')
+                if {str(t) for t in tags} != {'py3-none-any'}:
+                    problems.append('wheel must be py3-none-any')
+            except Exception:
+                problems.append('wheel filename')
+        return problems
+
+    def rel_allowed_url(url: str, first: bool=False) -> bool:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme != 'https' or parts.username or parts.password or (parts.port not in (None, 443)) or (not parts.hostname):
+            return False
+        host = parts.hostname.lower()
+        if first:
+            return host == 'github.com' and parts.path.startswith(f'/{REL_REPOSITORY}/releases/download/') and (not parts.query)
+        return host in REL_DOWNLOAD_HOSTS or host.endswith('.githubusercontent.com')
+
+    class RelRedirects(urllib.request.HTTPRedirectHandler):
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not rel_allowed_url(newurl):
+                raise RelReleaseError('REDIRECT_REFUSED', 'the download redirected to a host that is not an official GitHub release host')
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    def rel_fetch_bytes(url: str, limit: int, opener=None, timeout: int=60) -> bytes:
+        """Bounded download from an official GitHub release URL; redirects stay on official hosts."""
+        if not rel_allowed_url(url, first=True):
+            raise RelReleaseError('URL_REFUSED', 'not an official GitHub release asset URL')
+        opener = opener or urllib.request.build_opener(RelRedirects)
+        try:
+            with opener.open(urllib.request.Request(url, headers={'User-Agent': 'atalla-release-verifier'}), timeout=timeout) as response:
+                data = response.read(limit + 1)
+        except RelReleaseError:
+            raise
+        except (urllib.error.URLError, OSError, TimeoutError) as error:
+            raise RelReleaseError('DOWNLOAD_FAILED', type(error).__name__) from None
+        if len(data) > limit:
+            raise RelReleaseError('DOWNLOAD_TOO_LARGE', f'more than {limit} bytes')
+        return data
+
+    def rel_record_rows(text: str) -> dict:
+        rows = {}
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            parts = line.rsplit(',', 2)
+            if len(parts) != 3:
+                raise RelReleaseError('RECORD_MALFORMED', 'a RECORD row does not have three fields')
+            path, digest, size = parts
+            if path in rows:
+                raise RelReleaseError('RECORD_MALFORMED', 'duplicate RECORD path')
+            rows[path] = (digest, size)
+        return rows
+    REL_INSTALLER_ROWS = ('INSTALLER', 'REQUESTED', 'direct_url.json', 'RECORD')
+
+    def rel_rows_digest(rows: dict, dist_info: str | None=None) -> str:
+        """sha256 over the sorted ``path,digest,size`` rows of the wheel's OWN files.
+
+        Installers rewrite RECORD (INSTALLER, REQUESTED, direct_url.json, generated scripts, byte-compiled caches), so the installed RECORD is compared through this digest
+        of only the rows that came from the wheel: package files and the dist-info files METADATA, WHEEL, entry_points.txt, licences.
+        """
+        kept = []
+        for path, (digest, size) in sorted(rows.items()):
+            leaf = path.rsplit('/', 1)[-1]
+            if not digest or '__pycache__/' in path or path.startswith('../') or path.startswith('/') or (leaf in REL_INSTALLER_ROWS and '/' in path and path.split('/')[0].endswith('.dist-info')):
+                continue
+            kept.append(f'{path},{digest},{size}')
+        return rel_sha256_bytes('\n'.join(kept).encode('utf-8'))
+
+    def rel_digest_ok(digest: str, data: bytes) -> bool:
+        if not digest.startswith('sha256='):
+            return False
+        expected = digest[7:]
+        return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode() == expected
+
+    def rel_safe_member(name: str) -> bool:
+        return bool(name) and (not name.startswith('/')) and ('\\' not in name) and ('..' not in name.split('/')) and (':' not in name.split('/')[0])
+
+    def rel_inspect_wheel(path: Path) -> dict:
+        """Open a wheel WITHOUT importing or installing anything. Raises ReleaseError on any structural problem."""
+        path = Path(path)
+        try:
+            name, version, _, tags = parse_wheel_filename(path.name)
+        except Exception:
+            raise RelReleaseError('WHEEL_NAME', 'not a valid wheel filename') from None
+        try:
+            archive = zipfile.ZipFile(path)
+        except (zipfile.BadZipFile, OSError):
+            raise RelReleaseError('WHEEL_UNREADABLE', 'not a readable zip archive') from None
+        with archive:
+            infos = archive.infolist()
+            if len(infos) > REL_MAX_MEMBERS or sum((i.file_size for i in infos)) > REL_MAX_UNPACKED_BYTES:
+                raise RelReleaseError('WHEEL_TOO_LARGE', 'member count or unpacked size is over the limit')
+            names = [i.filename for i in infos]
+            if len(set(names)) != len(names):
+                raise RelReleaseError('WHEEL_DUPLICATE_MEMBER', 'the archive repeats a member name')
+            if not all((rel_safe_member(n) for n in names)):
+                raise RelReleaseError('WHEEL_UNSAFE_MEMBER', "an absolute path, backslash or '..' member")
+            if any((n.endswith(('.pyc', '.pyo', '.so', '.dll', '.dylib')) or '__pycache__' in n for n in names)):
+                raise RelReleaseError('WHEEL_FORBIDDEN_MEMBER', 'bytecode or a compiled binary inside a pure Python wheel')
+            dist_infos = sorted({n.split('/')[0] for n in names if n.split('/')[0].endswith('.dist-info')})
+            if len(dist_infos) != 1:
+                raise RelReleaseError('WHEEL_DIST_INFO', 'exactly one .dist-info directory is required')
+            info = dist_infos[0]
+            if f'{info}/direct_url.json' in names:
+                raise RelReleaseError('WHEEL_DIRECT_URL', 'a wheel must not ship direct_url.json')
+            try:
+                metadata_text = archive.read(f'{info}/METADATA').decode('utf-8')
+                wheel_text = archive.read(f'{info}/WHEEL').decode('utf-8')
+                record_bytes = archive.read(f'{info}/RECORD')
+            except KeyError:
+                raise RelReleaseError('WHEEL_METADATA_MISSING', 'METADATA, WHEEL or RECORD is missing') from None
+            headers = rel_headers(metadata_text)
+            if canonicalize_name(headers.get('Name', [''])[0]) != canonicalize_name(name) or headers.get('Version', [''])[0] != str(version):
+                raise RelReleaseError('WHEEL_METADATA_MISMATCH', 'METADATA name/version differs from the filename')
+            wheel_headers = rel_headers(wheel_text)
+            if wheel_headers.get('Root-Is-Purelib', [''])[0].lower() != 'true' or set(wheel_headers.get('Tag', [])) != {'py3-none-any'}:
+                raise RelReleaseError('WHEEL_TAG', 'WHEEL does not declare a pure py3-none-any wheel')
+            rows = rel_record_rows(record_bytes.decode('utf-8'))
+            record_name = f'{info}/RECORD'
+            for member in names:
+                if member.endswith('/') or member == record_name:
+                    continue
+                if member not in rows:
+                    raise RelReleaseError('RECORD_INCOMPLETE', 'a file in the wheel is not listed in RECORD')
+                digest, size = rows[member]
+                data = archive.read(member)
+                if not rel_digest_ok(digest, data) or (size and int(size) != len(data)):
+                    raise RelReleaseError('RECORD_MISMATCH', "a file's bytes differ from its RECORD hash")
+            for listed in rows:
+                if listed != record_name and listed not in names:
+                    raise RelReleaseError('RECORD_EXTRA', 'RECORD lists a file that is not in the wheel')
+            if rows.get(record_name, ('', ''))[0] not in ('', None):
+                raise RelReleaseError('RECORD_SELF_HASH', 'RECORD must not hash itself')
+        return {'filename': path.name, 'name': canonicalize_name(name), 'version': str(version), 'tags': sorted((str(t) for t in tags)), 'requires_python': headers.get('Requires-Python', [''])[0], 'requires_dist': headers.get('Requires-Dist', []), 'provides_extra': headers.get('Provides-Extra', []), 'record_sha256': rel_sha256_bytes(record_bytes), 'rows_sha256': rel_rows_digest(rows), 'files': len(names), 'sha256': rel_sha256_path(path), 'size': path.stat().st_size, 'dist_info': info}
+
+    def rel_headers(text: str) -> dict:
+        out: dict = {}
+        for line in text.split('\n\n', 1)[0].splitlines():
+            if line[:1] in (' ', '\t') or ':' not in line:
+                continue
+            key, value = line.split(':', 1)
+            out.setdefault(key.strip(), []).append(value.strip())
+        return out
+
+    def rel_verify_wheel_against_descriptor(wheel: dict, descriptor: dict) -> list[str]:
+        """Problems between an inspected wheel and the pinned descriptor (empty list: they agree)."""
+        pinned = descriptor['wheel']
+        problems = []
+        if wheel['sha256'] != pinned['sha256']:
+            problems.append('wheel sha256 differs from the pinned descriptor')
+        if wheel['size'] != pinned['size']:
+            problems.append('wheel size differs from the pinned descriptor')
+        if wheel['record_sha256'] != pinned['record_sha256']:
+            problems.append('wheel RECORD digest differs from the pinned descriptor')
+        if wheel['rows_sha256'] != pinned['rows_sha256']:
+            problems.append('wheel file-row digest differs from the pinned descriptor')
+        if wheel['version'] != descriptor['version'] or wheel['name'] != REL_PACKAGE:
+            problems.append('wheel name/version differs from the pinned descriptor')
+        if wheel['filename'] != pinned['filename']:
+            problems.append('wheel filename differs from the pinned descriptor')
+        return problems
+
+    def rel_verify_manifest(data: bytes, descriptor: dict) -> dict:
+        """The release manifest must hash to the pinned value and repeat the same tag, commit, version and wheel bytes."""
+        pinned = descriptor['manifest']
+        if rel_sha256_bytes(data) != pinned['sha256']:
+            raise RelReleaseError('MANIFEST_HASH', 'release-manifest.json does not match the pinned sha256')
+        try:
+            manifest = json.loads(data.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            raise RelReleaseError('MANIFEST_MALFORMED', 'not JSON') from None
+        if not isinstance(manifest, dict) or manifest.get('schema') != REL_MANIFEST_SCHEMA:
+            raise RelReleaseError('MANIFEST_SCHEMA', 'unexpected schema')
+        for key in ('repository', 'package', 'version', 'tag', 'commit'):
+            if manifest.get(key) != descriptor.get(key):
+                raise RelReleaseError('MANIFEST_MISMATCH', f'{key} differs from the pinned descriptor')
+        assets = {a.get('filename'): a for a in manifest.get('assets', []) if isinstance(a, dict)}
+        asset = assets.get(descriptor['wheel']['filename'])
+        if not asset or asset.get('sha256') != descriptor['wheel']['sha256'] or asset.get('size') != descriptor['wheel']['size']:
+            raise RelReleaseError('MANIFEST_WHEEL', 'the manifest does not list this exact wheel')
+        if manifest.get('scope', {}).get('gpu_validated') is not False:
+            raise RelReleaseError('MANIFEST_SCOPE', 'the manifest must state gpu_validated false')
+        return manifest
+
+    def rel_unique_distributions() -> list:
+        """Every distribution on sys.path, each distinct dist-info folder once (a path listed twice on sys.path is the same installation)."""
+        seen, unique = (set(), [])
+        for dist in importlib.metadata.distributions():
+            location = getattr(dist, '_path', None)
+            key = str(Path(location).resolve()) if location is not None else None
+            if key is not None and key in seen:
+                continue
+            if key is not None:
+                seen.add(key)
+            unique.append(dist)
+        return unique
+
+    def rel_installed_versions() -> dict:
+        """name -> version of every distribution visible to THIS interpreter; duplicates are reported, never silently merged."""
+        seen: dict = {}
+        for dist in rel_unique_distributions():
+            name = dist.metadata['Name']
+            if name:
+                seen.setdefault(canonicalize_name(name), []).append(dist.version)
+        return seen
+
+    def rel_check_requirements(requires_dist: list, installed: dict, environment: dict | None=None) -> dict:
+        """Requirements of the wheel (no extras) against what is already installed. Nothing is resolved or installed.
+
+        ``installed`` maps names to a version or a list of versions. Markers use ``environment`` (default: this interpreter, which is what a
+        notebook runs in); a marker that cannot be evaluated counts as unknown, never as satisfied.
+        """
+        missing, conflicts, unknown, satisfied = ([], [], [], [])
+        for text in requires_dist:
+            try:
+                requirement = Requirement(text)
+            except InvalidRequirement:
+                unknown.append(text)
+                continue
+            if requirement.marker is not None:
+                try:
+                    if not requirement.marker.evaluate({**(environment or {}), 'extra': ''}):
+                        continue
+                except (UndefinedEnvironmentName, UndefinedComparison, InvalidMarker, ValueError):
+                    unknown.append(text)
+                    continue
+            versions = installed.get(canonicalize_name(requirement.name))
+            versions = [versions] if isinstance(versions, str) else versions or []
+            if not versions:
+                missing.append(text)
+            elif len(versions) > 1:
+                conflicts.append(f"{requirement.name}: several versions are installed ({', '.join(sorted(versions))})")
+            elif not requirement.specifier.contains(Version(versions[0]), prereleases=True):
+                conflicts.append(f'{requirement.name}=={versions[0]} does not satisfy {requirement.specifier}')
+            else:
+                satisfied.append(f'{requirement.name}=={versions[0]}')
+        return {'missing': missing, 'conflicts': conflicts, 'unknown': unknown, 'satisfied': satisfied, 'ok': not (missing or conflicts or unknown)}
+
+    def rel_verify_installed(descriptor: dict, manifest_verified: bool=False, package: str=REL_PACKAGE) -> dict:
+        """Does THIS interpreter's installed ``atalla-ai`` equal the pinned release? Reads files; never imports the package.
+
+        ``artifact_verified`` means: exactly one distribution, version matches, the installed RECORD equals the pinned RECORD digest and every installed
+        file hashes to its RECORD entry. ``commit_verified`` is only ever true when the caller states that the manifest and wheel were independently
+        verified against the pinned descriptor (the commit comes from the pinned mapping, never from the wheel).
+        """
+        result = {'mode': 'release-wheel', 'tag': descriptor.get('tag'), 'pinned_commit': descriptor.get('commit'), 'version': descriptor.get('version'), 'verified': False, 'artifact_verified': False, 'commit_verified': False, 'problems': []}
+        problems = result['problems']
+        found = [d for d in rel_unique_distributions() if d.metadata['Name'] and canonicalize_name(d.metadata['Name']) == canonicalize_name(package)]
+        if not found:
+            problems.append('SDK_NOT_INSTALLED')
+            return result
+        if len(found) > 1:
+            problems.append('SDK_DUPLICATE_DISTRIBUTIONS')
+            return result
+        dist = found[0]
+        result['installed_version'] = dist.version
+        if dist.version != descriptor.get('version'):
+            problems.append('SDK_VERSION_MISMATCH')
+            return result
+        record = dist.read_text('RECORD')
+        if record is None:
+            problems.append('RECORD_MISSING')
+            return result
+        try:
+            rows = rel_record_rows(record)
+        except RelReleaseError as error:
+            problems.append(error.code)
+            return result
+        if rel_rows_digest(rows) != descriptor['wheel']['rows_sha256']:
+            problems.append('INSTALLED_RECORD_NOT_FROM_PINNED_WHEEL')
+            return result
+        root = Path(dist.locate_file(''))
+        bad = []
+        for relative, (digest, size) in rows.items():
+            if relative.endswith('/RECORD') or not digest or relative.startswith('../'):
+                continue
+            path = root / relative
+            try:
+                if not path.resolve().is_relative_to(root.resolve()) or not rel_digest_ok(digest, path.read_bytes()):
+                    bad.append(relative)
+            except OSError:
+                bad.append(relative)
+        if bad:
+            problems.append(f'INSTALLED_FILES_ALTERED:{len(bad)}')
+            result['altered_examples'] = bad[:5]
+        package_dir = root / 'atalla'
+        if package_dir.is_dir():
+            extra = [str(p.relative_to(root)) for p in package_dir.rglob('*.py') if str(p.relative_to(root)) not in rows]
+            if extra:
+                problems.append(f'UNRECORDED_PYTHON_FILES:{len(extra)}')
+                result['unrecorded_examples'] = extra[:5]
+        direct = dist.read_text('direct_url.json')
+        if direct:
+            try:
+                info = json.loads(direct)
+            except ValueError:
+                info = None
+            if not isinstance(info, dict):
+                problems.append('DIRECT_URL_MALFORMED')
+            elif 'vcs_info' in info or 'dir_info' in info:
+                problems.append('INSTALLED_FROM_SOURCE_NOT_RELEASE_WHEEL')
+            else:
+                archive = info.get('archive_info') or {}
+                hashes = archive.get('hashes') or ({'sha256': archive['hash'].split('=', 1)[1]} if str(archive.get('hash', '')).startswith('sha256=') else {})
+                if hashes.get('sha256') and hashes['sha256'] != descriptor['wheel']['sha256']:
+                    problems.append('INSTALLED_ARCHIVE_HASH_DIFFERS')
+                result['archive_hash_recorded'] = bool(hashes.get('sha256'))
+        spec = importlib.util.find_spec('atalla')
+        if spec is None or not spec.origin or (not Path(spec.origin).resolve().is_relative_to(root.resolve())):
+            problems.append('IMPORT_ORIGIN_OUTSIDE_DISTRIBUTION')
+        if not problems:
+            result['artifact_verified'] = True
+            result['commit_verified'] = bool(manifest_verified)
+            result['verified'] = bool(manifest_verified)
+        return result
+
+    def rel_provenance_record(descriptor: dict, wheel: dict | None, manifest_verified: bool, installed: dict | None, requirements: dict | None, install: dict | None=None) -> dict:
+        """What the notebook knows and how it knows it. Written next to the evidence; never inserted into the installed package."""
+        return {'schema': REL_PROVENANCE_SCHEMA, 'repository': descriptor.get('repository'), 'tag': descriptor.get('tag'), 'commit': descriptor.get('commit'), 'version': descriptor.get('version'), 'wheel': {k: descriptor['wheel'].get(k) for k in ('filename', 'url', 'sha256', 'size', 'record_sha256', 'rows_sha256')}, 'manifest': {k: descriptor['manifest'].get(k) for k in ('filename', 'url', 'sha256')}, 'checks': {'wheel_matches_descriptor': wheel is not None, 'manifest_matches_descriptor': bool(manifest_verified), 'requirements': requirements, 'installed': installed}, 'install': install, 'build_attestation_checked': False, 'limits': ['hash and manifest checks bind the bytes to the PINNED descriptor; they are not a signature', 'the GitHub build attestation is verified separately with `gh attestation verify`, not by this check', 'no GPU validation']}
+
+    def rel_download_and_verify(descriptor: dict, workdir: Path, fetch=rel_fetch_bytes) -> tuple:
+        """Download the wheel and manifest, verify both against the descriptor. Returns (wheel_path, wheel_info, manifest). Installs nothing."""
+        problems = rel_validate_descriptor(descriptor)
+        if problems:
+            raise RelReleaseError('DESCRIPTOR_INVALID', ', '.join(problems))
+        workdir = Path(workdir)
+        workdir.mkdir(parents=True, exist_ok=True)
+        manifest = rel_verify_manifest(fetch(descriptor['manifest']['url'], REL_MAX_MANIFEST_BYTES), descriptor)
+        data = fetch(descriptor['wheel']['url'], REL_MAX_WHEEL_BYTES)
+        if rel_sha256_bytes(data) != descriptor['wheel']['sha256']:
+            raise RelReleaseError('WHEEL_HASH', 'the downloaded wheel does not match the pinned sha256')
+        path = workdir / descriptor['wheel']['filename']
+        path.write_bytes(data)
+        info = rel_inspect_wheel(path)
+        mismatch = rel_verify_wheel_against_descriptor(info, descriptor)
+        if mismatch:
+            raise RelReleaseError('WHEEL_DESCRIPTOR_MISMATCH', '; '.join(mismatch))
+        return (path, info, manifest)
+
+    def rel_install_command(wheel_path: Path, sha256: str, requirements_file: Path) -> list:
+        """The exact pip invocation for the already-verified wheel: hashed, wheel-only, no dependency changes, same interpreter."""
+        requirements_file.write_text(f'{Path(wheel_path).resolve().as_uri()} --hash=sha256:{sha256}\n', encoding='utf-8')
+        return [sys.executable, '-m', 'pip', 'install', '--no-deps', '--require-hashes', '--only-binary=:all:', '--disable-pip-version-check', '--no-input', '-r', str(requirements_file)]
+
+    # The release this notebook set is pinned to: descriptor (tag, commit, wheel sha256, RECORD digests, manifest sha256) and the manifest text it
+    # pins. Both were produced by the release workflow; neither is read from the network or from the installed package.
+    RELEASE_PIN = json.loads(r'''{
+     "descriptor": {
+      "commit": "ccde6fac37b7db810cdaf9bf3c592b69c679e921",
+      "manifest": {
+       "filename": "release-manifest.json",
+       "sha256": "7a4f58a06941dadff46d7f0b94ff51336a1ca34545f95893f0e38b013dba50ed",
+       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.8/release-manifest.json"
+      },
+      "package": "atalla-ai",
+      "repository": "Atalla-AI/atalla",
+      "schema": "atalla.release-descriptor/1",
+      "tag": "v0.1.0-alpha.8",
+      "version": "0.1.0a8",
+      "wheel": {
+       "filename": "atalla_ai-0.1.0a8-py3-none-any.whl",
+       "record_sha256": "871d5921290a03f3bec4039c6075356cb84487f7df0d0a1ffd246432e0ce4f3a",
+       "rows_sha256": "94d76d43210a9132d83fd63cd20564835180ad5fece8eb5b83b09d94d7ec54d8",
+       "sha256": "884b80373c56f139330a72e0d8cc66da5757e73aac1d41390ed85c524e152a3d",
+       "size": 131913,
+       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.8/atalla_ai-0.1.0a8-py3-none-any.whl"
+      }
+     },
+     "manifest_text": "{\n \"assets\": [\n  {\n   \"filename\": \"atalla_ai-0.1.0a8-py3-none-any.whl\",\n   \"sha256\": \"884b80373c56f139330a72e0d8cc66da5757e73aac1d41390ed85c524e152a3d\",\n   \"size\": 131913\n  },\n  {\n   \"filename\": \"atalla_ai-0.1.0a8.tar.gz\",\n   \"sha256\": \"7bdc24925d2c6475e405341706b20d3926c10e88e2b40a92be9e39ec74d77574\",\n   \"size\": 176615\n  },\n  {\n   \"filename\": \"release-validation.json\",\n   \"sha256\": \"c7dcf30f26f6d1537cdf71ae637e24c340dac3d692dbb1ac9823aaa7b9877d1a\",\n   \"size\": 400\n  },\n  {\n   \"filename\": \"compatibility-profiles.json\",\n   \"sha256\": \"7f1728318a39d83e9ad868653e2fe9c50b496b420232aa61f8e81e6c8408cbc8\",\n   \"size\": 2971\n  }\n ],\n \"attestation\": {\n  \"subject\": \"wheel and sdist\",\n  \"verify\": \"gh attestation verify <file> --repo Atalla-AI/atalla\"\n },\n \"build\": {\n  \"pure_python\": true,\n  \"run_id\": \"49176048041\",\n  \"runner\": \"ubuntu-24.04\",\n  \"workflow\": \"release\"\n },\n \"commit\": \"ccde6fac37b7db810cdaf9bf3c592b69c679e921\",\n \"hash_scope\": \"assets above; this file, SHA256SUMS and release-descriptor.json are not listed here (no circular hashes)\",\n \"package\": \"atalla-ai\",\n \"python\": \"3.13\",\n \"repository\": \"Atalla-AI/atalla\",\n \"schema\": \"atalla.release-manifest/1\",\n \"scope\": {\n  \"cpu_alpha\": true,\n  \"gpu_validated\": false,\n  \"stable\": false,\n  \"statement\": \"CPU alpha. No GPU validation of any profile. Full RAPIDS compatibility with molab is blocked or unknown. No GPU dependency is installed.\"\n },\n \"tag\": \"v0.1.0-alpha.8\",\n \"version\": \"0.1.0a8\"\n}\n"
+    }''')
+
+
+    def release_pin_problems() -> list:
+        """Problems with the pinned descriptor/manifest pair itself (an empty list means they agree with each other; it is not authentication)."""
+        descriptor = RELEASE_PIN["descriptor"]
+        problems = list(rel_validate_descriptor(descriptor))
+        if not problems:
+            try:
+                rel_verify_manifest(RELEASE_PIN["manifest_text"].encode("utf-8"), descriptor)
+            except RelReleaseError as error:
+                problems.append(error.code)
+        return problems
+
+
+    def sdk_release_command(descriptor: dict) -> list:
+        """The exact, hash-pinned install command for the pinned wheel (shown to the user; run only with the opt-in)."""
+        return [sys.executable, "-m", "pip", "install", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", "requirements-atalla-sdk.txt"]
+
+
+    def sdk_release_requirement(descriptor: dict) -> str:
+        return f"{descriptor['wheel']['url']} --hash=sha256:{descriptor['wheel']['sha256']}"
+
+
+    def _blocked(code: str, reason: str, next_action: str, **extra) -> dict:
+        return {"ok": False, "code": code, "problem": sanitize(reason), "next_action": next_action, **extra}
+
+
+    def sdk_release_identity() -> dict:
+        """Is the installed ``atalla-ai`` exactly the pinned release? Reads files only; imports nothing from the SDK."""
+        descriptor = RELEASE_PIN["descriptor"]
+        if not REL_PACKAGING_OK:
+            return _blocked("PACKAGING_MISSING", "the 'packaging' library is not importable in this interpreter, so the release cannot be verified",
+                            "Use molab's managed Python 3.13 environment (it ships 'packaging'); nothing was installed.")
+        problems = release_pin_problems()
+        if problems:
+            return _blocked("RELEASE_DESCRIPTOR_INVALID", "the pinned release descriptor is invalid: " + ", ".join(problems),
+                            "Re-download the notebook; this copy has a broken release pin.")
+        checked = rel_verify_installed(descriptor, manifest_verified=True)
+        base = {"mode": "release-wheel", "tag": descriptor["tag"], "expected_commit": descriptor["commit"], "version": descriptor["version"],
+                "wheel_sha256": descriptor["wheel"]["sha256"], "installed_version": checked.get("installed_version")}
+        if checked["verified"]:
+            return {**base, "ok": True, "code": None, "problem": None, "artifact_verified": True, "commit_verified": True,
+                    "commit_source": "pinned release mapping (descriptor + manifest), not the wheel", "build_attestation_checked": False}
+        first = checked["problems"][0] if checked["problems"] else "UNKNOWN"
+        return {**base, "ok": False, "code": first.split(":")[0], "problem": ", ".join(checked["problems"]), "checked": checked}
+
+
+    def install_release_sdk(output_root: Path, allow_install: bool) -> dict:
+        """Install ONLY the pinned, verified release wheel into this interpreter, in place and without dependencies.
+
+        Order: verify descriptor -> download wheel (official host, size capped) -> verify sha256/size/RECORD/members against the pin -> check every
+        requirement of the wheel against what is ALREADY installed (nothing is resolved or upgraded) -> pip install --no-deps --require-hashes of
+        the verified local file -> check that exactly one distribution was added and no other changed. Nothing here edits sys.path, creates an
+        environment, uses --target or deletes anything from sys.modules."""
+        descriptor = RELEASE_PIN["descriptor"]
+        record = {"attempted": False, "ok": False, "code": None, "reason": None, "exit_code": None, "stderr": "", "command": None,
+                  "added": [], "changed": [], "requirements": None}
+        if not allow_install:
+            return {**record, "code": "INSTALL_NOT_ALLOWED", "reason": "installation was not requested"}
+        work = Path(output_root) / "sdk-release"
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            wheel_path, wheel, _ = rel_download_and_verify(descriptor, work, fetch=rel_fetch_bytes)
+        except RelReleaseError as error:
+            return {**record, "code": "SDK_DOWNLOAD_OR_VERIFY_FAILED", "reason": f"{error.code}: {error.message}"}
+        before = rel_installed_versions()
+        requirements = rel_check_requirements(wheel["requires_dist"], before)
+        record["requirements"] = requirements
+        if not requirements["ok"]:
+            return {**record, "code": "SDK_REQUIREMENTS_UNMET",
+                    "reason": "the wheel's requirements are not all met by this environment, and nothing is changed to meet them: "
+                              + "; ".join((requirements["missing"] + requirements["conflicts"] + requirements["unknown"])[:4])}
+        requirements_file = work / "requirements-atalla-sdk.txt"
+        command = rel_install_command(wheel_path, wheel["sha256"], requirements_file)
+        record.update({"attempted": True, "command": ["python", "-m", "pip", "install", "--no-deps", "--require-hashes", "--only-binary=:all:",
+                                                      "-r", "requirements-atalla-sdk.txt"]})
+        done = run_command(command, timeout=600)
+        record.update({"exit_code": done["code"], "stderr": sanitize(done["stderr"][-600:])})
+        importlib.invalidate_caches()
+        after = rel_installed_versions()
+        added = sorted(set(after) - set(before))
+        changed = sorted(name for name in before if after.get(name) != before[name])
+        record.update({"added": added, "changed": changed})
+        if done["code"] != 0:
+            return {**record, "code": "SDK_INSTALL_FAILED", "reason": "pip did not install the verified wheel (exit code recorded)",
+                    "dirty": bool(added or changed)}
+        if added != ["atalla-ai"] or changed:
+            return {**record, "code": "SDK_INSTALL_DIRTY", "dirty": True,
+                    "reason": f"expected exactly atalla-ai to be added; added {added}, changed {changed}. Nothing was rolled back."}
+        return {**record, "ok": True}
+
+
+    def require_sdk(ev: "Evidence", output_root: Path, allow_install=None):
+        """Return the verified ``atalla`` module, or record WHY it is unavailable and raise ``SystemExit(2)`` AFTER the evidence ZIP exists.
+
+        ``allow_install`` is the visible opt-in from the notebook's setup cell (``ALLOW_SDK_INSTALL``); ``ATALLA_ALLOW_INSTALL=1`` also counts. Without it
+        nothing is installed and the result says exactly what to do next. A developer who sets ``ATALLA_SDK_REF`` or ``ATALLA_STRICT_PROVENANCE=1`` gets
+        the older strict VCS-commit verification instead.
+        """
+        if "ATALLA_SDK_REF" in os.environ or os.environ.get("ATALLA_STRICT_PROVENANCE") == "1":
+            return require_sdk_vcs(ev, output_root)
+        allowed = bool(allow_install) or os.environ.get("ATALLA_ALLOW_INSTALL") == "1"
+        descriptor = RELEASE_PIN["descriptor"]
+        identity, install = sdk_release_identity(), None
+        if not identity["ok"]:
+            stale = "atalla" in sys.modules
+            if identity["code"] in ("PACKAGING_MISSING", "RELEASE_DESCRIPTOR_INVALID"):
+                pass  # cannot verify anything: never install
+            elif identity["code"] == "SDK_NOT_INSTALLED":
+                if not allowed:
+                    identity = {**identity, "next_action": ("Set ALLOW_SDK_INSTALL = True in the setup cell (or ATALLA_ALLOW_INSTALL=1) and run again. It "
+                                                             "adds ONLY atalla-ai (no dependencies) after verifying the wheel against the pinned hash. "
+                                                             "Or add this URL in molab's Packages panel: " + descriptor["wheel"]["url"]
+                                                             + " , then run again; the notebook verifies the sha256 " + descriptor["wheel"]["sha256"] + " itself.")}
+                elif stale:
+                    identity = {**identity, "code": "SDK_LOADED_STALE", "next_action": "A module named atalla is already loaded in this session. Restart the session and run again."}
+                else:
+                    install = install_release_sdk(output_root, True)
+                    if install["ok"]:
+                        identity = sdk_release_identity()
+                    else:
+                        identity = _blocked(install["code"], install["reason"], "Read the reason above. Nothing was forced.", expected_commit=descriptor["commit"],
+                                            mode="release-wheel")
+            else:
+                identity = {**identity, "next_action": ("A different or altered atalla-ai is installed. This notebook never replaces an installed SDK. "
+                                                         "Start a fresh managed session, or upgrade deliberately through the Packages panel to " + descriptor["wheel"]["url"]
+                                                         + " and run again.")}
+        module = None
+        if identity["ok"]:
+            try:
+                module = importlib.import_module("atalla")
+                if getattr(module, "__version__", None) != descriptor["version"]:
+                    identity = _blocked("SDK_VERSION_MISMATCH", f"module version {getattr(module, '__version__', None)!r} != {descriptor['version']!r}",
+                                        "Restart the session.", expected_commit=descriptor["commit"], mode="release-wheel")
+                    module = None
+            except Exception as exc:  # operation boundary: report, do not hide
+                identity = _blocked("SDK_IMPORT_FAILED", f"import failed: {type(exc).__name__}: {exc}", "Restart the session; if it persists, report the evidence ZIP.",
+                                    expected_commit=descriptor["commit"], mode="release-wheel")
+                module = None
+        keep = {k: v for k, v in identity.items() if k not in ("ok", "checked", "next_action")}
+        ev.set_sdk(keep | {"verified": identity["ok"], "release_verified": bool(identity["ok"]), "install_attempted": bool(install and install["attempted"])})
+        ev.data["extra"]["sdk_release"] = rel_provenance_record(descriptor, None, identity["ok"], identity.get("checked"), (install or {}).get("requirements"),
+                                                                install)
+        if module is not None:
+            return module
+        ev.data["errors"].append({"where": "sdk-bootstrap", "type": "DependencyBlocked", "code": identity["code"], "message": sanitize(identity["problem"] or "unknown"),
+                                  "next_action": sanitize(identity.get("next_action", "")), "release": {"tag": descriptor["tag"], "wheel": descriptor["wheel"]["filename"],
+                                                                                                            "wheel_sha256": descriptor["wheel"]["sha256"]},
+                                  "install_attempted": bool(install and install["attempted"]),
+                                  "install_exit_code": (install or {}).get("exit_code"), "install_stderr": (install or {}).get("stderr", ""),
+                                  "command": (install or {}).get("command") or sdk_release_command(descriptor)[:1] + ["-m", "pip", "install", "--no-deps",
+                                                                                                                        "--require-hashes", "--only-binary=:all:",
+                                                                                                                        "-r", "requirements-atalla-sdk.txt"],
+                                  "requirement_line": sdk_release_requirement(descriptor)})
+        ev.check("atalla-ai SDK is importable and verified", False, problem=identity["problem"], code=identity["code"])
+        ev.finalize(status="DEPENDENCY_BLOCKED")
+        ev.write()
+        print(ev.summary())
+        print(f"DEPENDENCY_BLOCKED [{identity['code']}]: {identity['problem']}")
+        print("NEXT ACTION:", identity.get("next_action", "see the evidence"))
+        print("The evidence ZIP was written and can be downloaded:", ev.archive_path)
+        raise NotebookExit(2)
+
+
     import csv
     import random
 
+    ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
     OUTPUT_ROOT = resolve_output_root()
     OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
     ev = Evidence(NOTEBOOK, "cpu: SDK assess() on synthetic tickets, cross-checked with Polars and DuckDB", OUT)
     ev.set_backend("cpu", "cpu", gpu=False)
-    atalla = require_sdk(ev, OUTPUT_ROOT)  # stops with DEPENDENCY_BLOCKED evidence if unusable
+    return (ALLOW_SDK_INSTALL, NOTEBOOK, NotebookExit, OUT, OUTPUT_ROOT, WORK, csv, ev, random, require_sdk, sanitize, sha256_bytes, sha256_file)
+
+
+@app.cell
+def _(NOTEBOOK, OUT, mo):
+    def _read_evidence_zip():
+        path = OUT / f"{NOTEBOOK}-evidence.zip"
+        if not path.is_file():
+            raise FileNotFoundError("the evidence ZIP has not been written yet; run the cells above first")
+        return path.read_bytes()
+
+
+    mo.vstack([
+        mo.md("**Evidence ZIP** - stays available even when a later cell stops (for example `DEPENDENCY_BLOCKED`). It is read when you click, so it is the latest file."),
+        mo.download(data=_read_evidence_zip, filename=f"{NOTEBOOK}-evidence.zip", mimetype="application/zip", label="Download evidence ZIP (latest, lost when the session ends)"),
+    ])
+
+
+@app.cell
+def _(ALLOW_SDK_INSTALL, NotebookExit, OUTPUT_ROOT, WORK, csv, ev, json, random, require_sdk, sha256_file):
+    atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)  # stops with DEPENDENCY_BLOCKED evidence if unusable
     print("SDK:", ev.data["sdk"])
 
     # ## Deterministic fixture
@@ -1115,7 +1793,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     ev.finalize("PASS")
     ev.write()
     print(ev.summary())
-    return (DATA, NOTEBOOK, OUT, WORK, ev, expected, report, sanitize, sha256_bytes, sha256_file)
+    return (DATA, expected, report)
 
 
 @app.cell

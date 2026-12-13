@@ -129,7 +129,14 @@ def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
     assert has_bootstrap == (path.stem == "09-data-profiling-and-quality"), "only 09 keeps the isolated-environment first cell"
     assert has_native == (path.stem in NATIVE_TIERS), "10-13, 16 and 18 carry the molab-native dependency cell"
     assert not (has_bootstrap and has_native)
-    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 6 if path.stem == "17-duckdb-marimo-sql" else 5)  # 17 has the marimo SQL preview cell
+    split = "_read_evidence_zip" in text  # notebooks that call require_sdk get a setup cell and an always-available download cell
+    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 6 if path.stem == "17-duckdb-marimo-sql" else 5) + (2 if split else 0)  # 17 has the marimo SQL preview cell
+    if split:
+        early = next(c for c in cells if "_read_evidence_zip" in (ast.get_source_segment(text, c) or ""))
+        assert sorted(a.arg for a in early.args.args) == ["NOTEBOOK", "OUT", "mo"], "the early download must depend only on the setup cell"
+        setup = next(s for s in sources if "def require_sdk(" in s and "class Evidence" in s)
+        assert "atalla = require_sdk(" not in setup, "the SDK step must not be in the setup cell"
+        body = next(s for s in sources if s.lstrip().split("\n", 1)[1].lstrip().startswith("atalla = require_sdk("))
     if has_native:
         boot = sources[2]
         assert "def deps_plan" in boot and "NotebookExit" in sources[3]
@@ -337,11 +344,13 @@ SDK_NOTEBOOKS = ["16-rapids-preflight", "17-duckdb-marimo-sql", "18-gpu-benchmar
 def test_truly_absent_sdk_is_dependency_blocked_with_a_reproducible_command(name, tmp_path):
     done = run_isolated(name, tmp_path, "")
     assert done.returncode == 2, done.stdout + done.stderr
-    assert "DEPENDENCY_BLOCKED [SDK_NOT_IMPORTABLE]" in done.stdout
-    assert "pip install --no-deps" in done.stdout and "--target" not in done.stdout and "ATALLA_ALLOW_INSTALL=1" in done.stdout
+    assert "DEPENDENCY_BLOCKED [SDK_NOT_INSTALLED]" in done.stdout or "DEPENDENCY_BLOCKED [PACKAGING_MISSING]" in done.stdout
+    assert "NEXT ACTION" in done.stdout and "--target" not in done.stdout and "evidence ZIP was written" in done.stdout
     evidence = blocked_evidence(name, tmp_path)
     assert evidence["status"] == "DEPENDENCY_BLOCKED" and evidence["errors"][0]["type"] == "DependencyBlocked"
-    assert evidence["errors"][0]["code"] == "SDK_NOT_IMPORTABLE" and evidence["sdk"]["verified"] is False
+    assert evidence["errors"][0]["code"] in ("SDK_NOT_INSTALLED", "PACKAGING_MISSING") and evidence["sdk"]["verified"] is False
+    assert evidence["errors"][0]["install_attempted"] is False and evidence["errors"][0]["install_exit_code"] is None
+    assert "--no-deps" in " ".join(evidence["errors"][0]["command"]) and "--require-hashes" in " ".join(evidence["errors"][0]["command"])
     assert not (tmp_path / "out" / "_sdk").exists(), "nothing may be installed without ATALLA_ALLOW_INSTALL=1"
 
 
@@ -354,8 +363,7 @@ def test_unrelated_empty_package_without_metadata_is_blocked(name, tmp_path):
     done = run_isolated(name, tmp_path, str(blocker))
     assert done.returncode == 2 and "DEPENDENCY_BLOCKED" in done.stdout
     evidence = blocked_evidence(name, tmp_path)
-    assert evidence["errors"][0]["code"] == "SDK_METADATA_MISSING"
-    assert "metadata" in evidence["errors"][0]["message"]
+    assert evidence["errors"][0]["code"] in ("SDK_NOT_INSTALLED", "PACKAGING_MISSING")
     assert not (tmp_path / "out" / "_sdk").exists()
 
 
@@ -369,7 +377,7 @@ def test_fake_package_shadowing_the_installed_sdk_is_blocked_not_imported(name, 
     done = run_isolated(name, tmp_path, os.pathsep.join([str(blocker), REAL_PATHS]))
     assert done.returncode == 2, done.stdout + done.stderr
     evidence = blocked_evidence(name, tmp_path)
-    assert evidence["status"] == "DEPENDENCY_BLOCKED" and evidence["errors"][0]["code"] == "SDK_SHADOWED"
+    assert evidence["status"] == "DEPENDENCY_BLOCKED" and evidence["errors"][0]["code"] == "IMPORT_ORIGIN_OUTSIDE_DISTRIBUTION"
     assert not sentinel.exists(), "the shadow module's code must never run"
     assert not (tmp_path / "out" / "_sdk").exists()
 
@@ -406,14 +414,13 @@ def test_marimo_notebooks_run_in_fresh_interpreters_and_chain(tmp_path):
         assert evidence["gpu"] is False
         if name[:2] in {"09", "10", "11", "12", "13", "16", "17", "18"}:  # 14 (real hand-off) and 15 never import the SDK
             sdk = evidence["sdk"]
-            assert sdk["verified"] is True and sdk["distribution"] == "atalla-ai"
-            levels = sdk["provenance"]
-            assert levels["api_compatible"] and levels["version_verified"] and levels["origin_verified"]
-            assert levels["record_verified"] and levels["artifact_verified"] is False
-            # only a VCS install of exactly the pinned commit counts as commit-verified (a wheel does not)
-            assert levels["commit_verified"] == (sdk["commit"] == PINNED_SDK)
-            assert sdk["release_verified"] == levels["commit_verified"]
-            evidence_sdk_commit_verified = levels["commit_verified"]
+            pin = json.loads((ROOT / "notebook_src" / "release_descriptor.json").read_text())["descriptor"]
+            assert sdk["verified"] is True and sdk["mode"] == "release-wheel" and sdk["release_verified"] is True
+            assert sdk["artifact_verified"] is True and sdk["commit_verified"] is True
+            assert sdk["tag"] == pin["tag"] and sdk["expected_commit"] == pin["commit"] and sdk["wheel_sha256"] == pin["wheel"]["sha256"]
+            assert sdk["install_attempted"] is False and "pinned release mapping" in sdk["commit_source"]
+            assert evidence["extra"]["sdk_release"]["build_attestation_checked"] is False  # the hashes are not a signature; say so
+            evidence_sdk_commit_verified = sdk["commit_verified"]
         else:
             assert evidence["sdk"] is None
         with zipfile.ZipFile(tmp_path / "out" / name / f"{name}-evidence.zip") as bundle:

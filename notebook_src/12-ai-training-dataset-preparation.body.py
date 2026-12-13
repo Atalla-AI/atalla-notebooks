@@ -14,11 +14,12 @@ NOTEBOOK = "12-ai-training-dataset-preparation"
 
 # %%
 os.environ.setdefault("ATALLA_CPU_ONLY", "1")
+ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)
 ev = Evidence(NOTEBOOK, "cpu: SFT/chat JSONL, split and RAG chunk preparation (no training)", OUT)
 ev.set_backend("cpu", "cpu", gpu=False)
-atalla = require_sdk(ev, OUTPUT_ROOT)
+atalla = require_sdk(ev, OUTPUT_ROOT, ALLOW_SDK_INSTALL)
 
 import csv
 import random

@@ -14,8 +14,8 @@ def gpu11_run():
     saved = gpu_worker_env()
     try:
         worker = sdk_rapids.RapidsWorker()
-        worker.probe(("cuvs",))
-        gpu_check(stage, "cuVS smoke search ran in the isolated interpreter", True)
+        worker.probe(("cupy", "cuvs"), detect=())
+        gpu_check(stage, "cuVS smoke search ran in a fresh worker process of this environment", True)
         report, extra = sdk_rapids.cuvs_search(base_unit, query_unit, K, "inner_product", worker)
         operation = {"op": "cuvs_search", "requested_backend": "cuvs-gpu", "actual_backend": extra["rapids"].get("backend") or "cuvs-gpu",
                      "status": "PASS" if report["ok"] else "FAILED", "same_as_cpu": report["ok"], "rapids": sanitize(extra["rapids"])}

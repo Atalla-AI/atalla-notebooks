@@ -28,8 +28,10 @@ def fake_run_command(args, timeout=120, env=None, cwd=None):
         raise AssertionError("no subprocess/pip call is allowed in this scenario")
     if pip["mode"] == "fail":
         return {"code": 1, "stdout": "", "stderr": "network down token=ghp_" + "a" * 36}
-    staging = Path(args[args.index("--target") + 1])
-    fakesdk.make_dist(staging, commit=pip["commit"], version=pip.get("version", "0.1.0a1"))
+    assert "--target" not in args and "--no-deps" in args, "the SDK is installed in place, without dependencies"
+    site = Path(spec["out"]).parent / "fake-site-packages"  # stands in for the interpreter's own site-packages
+    fakesdk.make_dist(site, commit=pip["commit"], version=pip.get("version", "0.1.0a1"))
+    sys.path.insert(0, str(site))
     return {"code": 0, "stdout": "", "stderr": ""}
 
 

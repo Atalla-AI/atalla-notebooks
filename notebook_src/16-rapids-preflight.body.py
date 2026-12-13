@@ -6,11 +6,14 @@
 #
 # * Always runs (CPU): environment inventory, a check that CPU-only mode never starts a worker, and a check that the
 #   SDK's worker client and the worker script agree on operations and backend labels.
-# * With `ATALLA_ENABLE_GPU=1` (molab only): after the RAPIDS first cell, the SDK worker runs the explicit diagnostics
-#   cuDF-Polars (`GPUEngine(raise_on_fail=True)`), Dask-cuDF (single GPU), RMM, cuML KMeans and cuGraph PageRank, plus a
-#   cuVS smoke search, each compared with a CPU-computed expectation. These are diagnostics of the installed stack.
-#   They are **not** pipeline steps and say nothing about speed.
-# * A diagnostic that is unavailable is reported as `GPU_UNAVAILABLE`/failed with its error code; nothing is faked.
+# * With `ATALLA_ENABLE_GPU=1` (molab only): the dependency cell adds CuPy and cuVS to molab's own environment (verified plan,
+#   nothing preinstalled changes), the SDK worker reports which components answer (CuPy, cuVS, cuDF) and runs a CuPy exact-dedupe
+#   and a Jaccard smoke operation against CPU references. Everything is a diagnostic of what is installed; none of it says anything
+#   about speed.
+# * `ATALLA_PREFLIGHT_ALL_TIERS=1` additionally asks pip's resolver (a DRY RUN: nothing is installed, and `pip freeze` is compared before
+#   and after) what cuDF, cuDF-Polars, cuML, cuGraph and Dask-cuDF would need. Expect `BLOCKED` with the resolver's own message: molab's
+#   torch pins `cuda-toolkit==13.0.2`, which cuDF's `nvidia-nvjitlink>=13.3` cannot satisfy.
+# * Whatever is unavailable is reported as such with its reason; nothing is faked.
 
 # %%
 NOTEBOOK = "16-rapids-preflight"

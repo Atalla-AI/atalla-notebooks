@@ -1,4 +1,5 @@
-LOCK_FILES = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints.txt", "resolution.json")
+LOCK_FILES = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints.txt", "resolution.json")  # notebook 09
+LOCK_PATTERNS = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints*.txt", "resolution*.json")
 
 
 def gpu_collect_lock_files(gpu_dir):
@@ -8,12 +9,12 @@ def gpu_collect_lock_files(gpu_dir):
     source = Path(rapids_state["dir"]) if rapids_state.get("dir") else None
     if source is None or not source.is_dir():
         return copied
-    for name in LOCK_FILES:
-        item = source / name
-        if item.is_file() and not item.is_symlink() and item.stat().st_size <= 3 * 1024 * 1024:
-            target = gpu_dir / ("lock-" + name)
-            target.write_bytes(item.read_bytes())
-            copied.append(target)
+    for pattern in LOCK_PATTERNS:
+        for item in sorted(source.glob(pattern)):
+            if item.is_file() and not item.is_symlink() and item.stat().st_size <= 3 * 1024 * 1024:
+                target = gpu_dir / ("lock-" + item.name)
+                target.write_bytes(item.read_bytes())
+                copied.append(target)
     return copied
 
 
@@ -34,7 +35,11 @@ def gpu_new_stage(scope, kind):
              "worker_source_sha256": None, "bootstrap": None, "checks": [], "operations": [], "files": []}
     if rapids_report is not None and Path(rapids_report).is_file():
         stage["bootstrap"] = {"sha256": sha256_file(rapids_report), "profile": RAPIDS_PROFILE, "lock": rapids_state.get("lock"),
-                              "versions": rapids_state.get("versions"), "reused": rapids_state.get("reused"), "gpu": rapids_state.get("gpu")}
+                              "versions": rapids_state.get("versions"), "reused": rapids_state.get("reused"), "gpu": rapids_state.get("gpu"),
+                              "tiers": rapids_state.get("tiers"), "plan": rapids_state.get("plan"),
+                              "same_environment": rapids_state.get("same_environment"),
+                              "pip_check_before": (rapids_state.get("baseline_pip_check") or {}).get("sha256"),
+                              "pip_check_after": (rapids_state.get("after_pip_check") or {}).get("sha256")}
     return stage
 
 
@@ -44,7 +49,8 @@ def gpu_check(stage, name, condition, **observed):
 
 
 def gpu_worker_env():
-    """Point the SDK at the first cell's RAPIDS interpreter for the duration of a stage; returns the saved values."""
+    """Point the SDK at the worker interpreter for the duration of a stage: "current" (this notebook's own environment) after the
+    native dependency cell, or the venv interpreter of notebook 09's first cell. Returns the saved values."""
     saved = {k: os.environ.get(k) for k in ("ATALLA_RAPIDS_PYTHON", "ATALLA_CPU_ONLY")}
     os.environ["ATALLA_RAPIDS_PYTHON"] = rapids_python
     os.environ.pop("ATALLA_CPU_ONLY", None)

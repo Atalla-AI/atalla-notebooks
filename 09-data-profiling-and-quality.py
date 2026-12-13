@@ -299,7 +299,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "5cee2f2303740fa43ba4b35e785869072c67a01a"  # immutable commit this notebook set was validated against
+    SDK_PIN = "f68ef21ea1a1147d171aaf11e07a76bd13064d84"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -788,53 +788,66 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         lines = [f"DEPENDENCY_BLOCKED [{code}]: {reason}"]
         if command:
             lines.append("Reproduce / fix with:  " + " ".join(command))
-        lines.append("Or set ATALLA_ALLOW_INSTALL=1 (optionally ATALLA_SDK_REF=<40-hex commit>) to let "
-                     "this notebook install the pinned SDK into an isolated folder; no global install is made.")
+        lines.append("Or set ATALLA_ALLOW_INSTALL=1 (optionally ATALLA_SDK_REF=<40-hex commit>) to let this notebook add the "
+                     "pinned SDK to this environment with `pip install --no-deps`; every package it needs that is already "
+                     "installed is reused and none is changed.")
         return "\n".join(lines)
 
 
-    def _remove_tree(path: Path, root: Path) -> None:
-        """Delete a directory this module created, never through a symlink and never outside ``root``."""
-        if path.is_symlink() or not path.exists():
-            if path.is_symlink():
-                path.unlink()
-            return
-        if root.resolve() not in path.resolve().parents:
-            raise ValueError("refusing to delete outside the output folder")
-        shutil.rmtree(path)
+    def sdk_unmet_requirements() -> list[str]:
+        """Requirements of the installed atalla-ai that this environment does not meet (empty list: all met, none to install)."""
+        from packaging.requirements import Requirement
+        from packaging.version import InvalidVersion, Version
+
+        try:
+            distribution = importlib.metadata.distribution(SDK_DISTRIBUTION)
+        except importlib.metadata.PackageNotFoundError:
+            return [SDK_DISTRIBUTION]
+        unmet = []
+        for text in distribution.requires or []:
+            requirement = Requirement(text)
+            if requirement.marker is not None and not requirement.marker.evaluate({"extra": ""}):
+                continue
+            try:
+                have = importlib.metadata.version(requirement.name)
+            except importlib.metadata.PackageNotFoundError:
+                unmet.append(text)
+                continue
+            try:
+                if requirement.specifier and not requirement.specifier.contains(Version(have), prereleases=True):
+                    unmet.append(f"{text} (installed {have})")
+            except InvalidVersion:
+                unmet.append(f"{text} (installed {have}, not comparable)")
+        return unmet
 
 
     def install_pinned_sdk(target_root: Path, reference: str) -> dict:
-        """Opt-in only. ``reference`` is an already validated full commit SHA. Stages, then swaps into place."""
+        """Opt-in only. ``reference`` is an already validated full commit SHA.
+
+        Ordinary, in place, no ``--target`` folder and no ``PYTHONPATH`` edit: ``pip install --no-deps`` of the pinned commit into the
+        interpreter this notebook runs in (molab's environment). Because ``--no-deps`` installs nothing else, every preinstalled
+        dependency is reused exactly as it is; afterwards the SDK's declared requirements are checked against what is installed and
+        any that are not met are reported instead of being forced (the SDK then does not pass verification)."""
         if not re.fullmatch(r"[0-9a-f]{40}", reference or ""):
             return {"ok": False, "code": "SDK_REF_INVALID", "reason": "internal: a validated 40-hex commit is required",
                     "command": [], "exit_code": None, "stderr": ""}
-        base = safe_join(target_root, "_sdk")
-        base.mkdir(parents=True, exist_ok=True)
-        final = base / reference  # reference is validated lowercase hex, so this cannot leave ``base``
-        staging = base / f".staging-{reference[:12]}-{os.getpid()}"
-        _remove_tree(staging, base)
-        command = [sys.executable, "-m", "pip", "install", "--target", str(staging), "--no-input",
-                   "--disable-pip-version-check", f"{SDK_DISTRIBUTION} @ git+{SDK_REPOSITORY_URL}@{reference}"]
+        spec = f"{SDK_DISTRIBUTION} @ git+{SDK_REPOSITORY_URL}@{reference}"
+        command = [sys.executable, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check", spec]
         done = run_command(command, timeout=900)
-        shown = ["python", "-m", "pip", "install", "--target", "<isolated-folder>", "--no-input",
-                 f"{SDK_DISTRIBUTION} @ git+{SDK_REPOSITORY_URL}@{reference}"]
+        shown = ["python", "-m", "pip", "install", "--no-deps", "--no-input", spec]
         result = {"ok": False, "command": shown, "exit_code": done["code"], "code": None, "reason": None,
-                  "stderr": sanitize(done["stderr"][-600:])}
+                  "stderr": sanitize(done["stderr"][-600:]), "mode": "in-place, --no-deps, no target folder"}
         if done["code"] != 0:
-            _remove_tree(staging, base)
             return {**result, "code": "SDK_INSTALL_FAILED", "reason": "pip could not install the requested SDK commit"}
-        _remove_tree(final, base)  # a stale folder from an earlier run is never trusted or reused
-        staging.rename(final)
-        path = str(final)
-        if path not in sys.path:
-            sys.path.insert(0, path)
-        parts = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and p != path]
-        os.environ["PYTHONPATH"] = os.pathsep.join([path, *parts])
         importlib.invalidate_caches()
         for name in [m for m in sys.modules if m == "atalla" or m.startswith("atalla.")]:
             del sys.modules[name]
-        return {**result, "ok": True, "target": final}
+        unmet = sdk_unmet_requirements()
+        if unmet:
+            return {**result, "code": "SDK_REQUIREMENTS_UNMET", "unmet": unmet,
+                    "reason": "the SDK was installed without dependencies and its requirements are not all met by this environment: "
+                              + "; ".join(unmet[:4])}
+        return {**result, "ok": True, "unmet": []}
 
 
     def require_sdk(ev: Evidence, output_root: Path):
@@ -861,7 +874,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             return importlib.import_module("atalla")
         pinned = reference or SDK_PIN
         command = (install or {}).get("command") or [
-            "python3.13", "-m", "pip", "install", "--target", "<folder>",
+            "python3.13", "-m", "pip", "install", "--no-deps",
             f"{SDK_DISTRIBUTION} @ git+{SDK_REPOSITORY_URL}@{pinned}"]
         ev.data["errors"].append({"where": "sdk-bootstrap", "type": "DependencyBlocked", "code": identity["code"],
                                   "message": sanitize(identity["problem"] or "unknown"),
@@ -1107,7 +1120,8 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
 
 @app.cell
 def _(DATA, NOTEBOOK, OUT, Path, RAPIDS_PROFILE, WORK, ev, expected, json, os, rapids_clean, rapids_env, rapids_failure_code, rapids_python, rapids_report, rapids_state, report, sanitize, sha256_bytes, sha256_file, subprocess, zipfile):
-    LOCK_FILES = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints.txt", "resolution.json")
+    LOCK_FILES = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints.txt", "resolution.json")  # notebook 09
+    LOCK_PATTERNS = ("rapids-bootstrap.json", "requirements-hashed.txt", "requirements-resolved.txt", "constraints*.txt", "resolution*.json")
 
 
     def gpu_collect_lock_files(gpu_dir):
@@ -1117,12 +1131,12 @@ def _(DATA, NOTEBOOK, OUT, Path, RAPIDS_PROFILE, WORK, ev, expected, json, os, r
         source = Path(rapids_state["dir"]) if rapids_state.get("dir") else None
         if source is None or not source.is_dir():
             return copied
-        for name in LOCK_FILES:
-            item = source / name
-            if item.is_file() and not item.is_symlink() and item.stat().st_size <= 3 * 1024 * 1024:
-                target = gpu_dir / ("lock-" + name)
-                target.write_bytes(item.read_bytes())
-                copied.append(target)
+        for pattern in LOCK_PATTERNS:
+            for item in sorted(source.glob(pattern)):
+                if item.is_file() and not item.is_symlink() and item.stat().st_size <= 3 * 1024 * 1024:
+                    target = gpu_dir / ("lock-" + item.name)
+                    target.write_bytes(item.read_bytes())
+                    copied.append(target)
         return copied
 
 
@@ -1143,7 +1157,11 @@ def _(DATA, NOTEBOOK, OUT, Path, RAPIDS_PROFILE, WORK, ev, expected, json, os, r
                  "worker_source_sha256": None, "bootstrap": None, "checks": [], "operations": [], "files": []}
         if rapids_report is not None and Path(rapids_report).is_file():
             stage["bootstrap"] = {"sha256": sha256_file(rapids_report), "profile": RAPIDS_PROFILE, "lock": rapids_state.get("lock"),
-                                  "versions": rapids_state.get("versions"), "reused": rapids_state.get("reused"), "gpu": rapids_state.get("gpu")}
+                                  "versions": rapids_state.get("versions"), "reused": rapids_state.get("reused"), "gpu": rapids_state.get("gpu"),
+                                  "tiers": rapids_state.get("tiers"), "plan": rapids_state.get("plan"),
+                                  "same_environment": rapids_state.get("same_environment"),
+                                  "pip_check_before": (rapids_state.get("baseline_pip_check") or {}).get("sha256"),
+                                  "pip_check_after": (rapids_state.get("after_pip_check") or {}).get("sha256")}
         return stage
 
 
@@ -1153,7 +1171,8 @@ def _(DATA, NOTEBOOK, OUT, Path, RAPIDS_PROFILE, WORK, ev, expected, json, os, r
 
 
     def gpu_worker_env():
-        """Point the SDK at the first cell's RAPIDS interpreter for the duration of a stage; returns the saved values."""
+        """Point the SDK at the worker interpreter for the duration of a stage: "current" (this notebook's own environment) after the
+        native dependency cell, or the venv interpreter of notebook 09's first cell. Returns the saved values."""
         saved = {k: os.environ.get(k) for k in ("ATALLA_RAPIDS_PYTHON", "ATALLA_CPU_ONLY")}
         os.environ["ATALLA_RAPIDS_PYTHON"] = rapids_python
         os.environ.pop("ATALLA_CPU_ONLY", None)

@@ -40,7 +40,7 @@ def out(df, name):
 if "input" in request:
     response["input_sha256"] = request["input"]["sha256"]
     frame = pl.read_parquet(workdir / request["input"]["path"])
-if op == "dedupe_exact":
+if op in ("dedupe_exact", "dedupe_exact_cupy"):
     keep = frame.with_columns((pl.int_range(pl.len()).over(frame.columns) == 0).alias("k"))["k"]
     if MODE == "wrong_dedupe":
         keep = pl.Series([True] * frame.height)
@@ -52,7 +52,7 @@ elif op == "aggregate":
     res = frame.group_by(params["group_by"], maintain_order=True).agg(exprs)
     out(res.with_columns([pl.col(c).cast(pl.Int64) for c in res.columns if c not in params["group_by"]]), "result.parquet")
 elif op == "probe":
-    pass
+    response["result"] = {{"available": {{"cupy": True, "cudf": MODE == "with_cudf", "cuvs": True}}, "unavailable": {{}}}}
 elif op.startswith("diag_"):
     col = params.get("column")
     if op in ("diag_cudf_polars", "diag_dask_cudf"):
@@ -135,14 +135,14 @@ def test_stage_10_passes_on_matching_results_and_labels_the_backends(tmp_path, m
     stage, doc = run_stage("gpu_stage_10.py", tmp_path, monkeypatch, {"texts": TEXTS})
     assert doc["schema"] == "atalla.rapids-integration/2" and doc["status"] == "GPU_INTEGRATION_PASS", doc
     ops = {o["op"]: o for o in doc["operations"]}
-    assert ops["dedupe_exact"]["actual_backend"] == "cudf-gpu" and ops["jaccard_pairs"]["actual_backend"] == "cupy-gpu"
+    assert ops["dedupe_exact_cupy"]["actual_backend"] == "cupy-gpu" and ops["jaccard_pairs"]["actual_backend"] == "cupy-gpu"
     assert all(o["same_as_cpu"] for o in ops.values()) and doc["worker_source_sha256"]
 
 
 def test_stage_10_a_wrong_gpu_result_fails_instead_of_passing(tmp_path, monkeypatch):
     stage, doc = run_stage("gpu_stage_10.py", tmp_path, monkeypatch, {"texts": TEXTS}, mode="wrong_dedupe")
     assert doc["status"] == "GPU_INTEGRATION_FAILED"
-    assert [o["status"] for o in doc["operations"] if o["op"] == "dedupe_exact"] == ["FAILED"]
+    assert [o["status"] for o in doc["operations"] if o["op"] == "dedupe_exact_cupy"] == ["FAILED"]
 
 
 def test_stage_is_not_run_when_the_cpu_checks_did_not_pass_or_no_interpreter(tmp_path, monkeypatch):
@@ -177,7 +177,7 @@ def test_stage_12_exact_dedupe_matches_the_cpu_result(tmp_path, monkeypatch):
                           "response": [tidy(r["response"]) for r in rows]})
     expected = tabular.dedupe_exact(frame, ["instruction", "response"])[1].height
     stage, doc = run_stage("gpu_stage_12.py", tmp_path, monkeypatch, {"rows": rows, "tidy": tidy, "expected_duplicates": expected})
-    assert doc["status"] == "GPU_INTEGRATION_PASS" and doc["operations"][0]["actual_backend"] == "cudf-gpu", doc
+    assert doc["status"] == "GPU_INTEGRATION_PASS" and doc["operations"][0]["actual_backend"] == "cupy-gpu", doc
 
 
 def test_the_stage_files_have_no_dangerous_constructs():
@@ -186,18 +186,14 @@ def test_the_stage_files_have_no_dangerous_constructs():
         assert not re.search(r"\bsubprocess\b|os\.system|pip install|\binput\(", text), name
 
 
-def test_stage_16_diagnostics_pass_and_a_wrong_diagnostic_fails(tmp_path, monkeypatch):
-    import polars as pl
-
-    frame = pl.DataFrame({"g": [i % 5 for i in range(600)], "x": [float(i % 7) for i in range(600)]})
-    edges = pl.DataFrame({"src": pl.Series([0, 1, 2, 3, 4, 0, 2], dtype=pl.Int32), "dst": pl.Series([1, 2, 3, 4, 0, 2, 4], dtype=pl.Int32)})
-    body = {"diag_frame": frame, "diag_edges": edges, "diag_rows": 600, "diag_vertices": 5,
-            "diag_expected_counts": {str(k): int(v) for k, v in frame.group_by("g").len().rows()}}
-    stage, doc = run_stage("gpu_stage_16.py", tmp_path, monkeypatch, body)
+def test_stage_16_probes_components_and_runs_the_cupy_smoke_operations(tmp_path, monkeypatch):
+    stage, doc = run_stage("gpu_stage_16.py", tmp_path, monkeypatch, {})
     assert doc["status"] == "GPU_INTEGRATION_PASS" and doc["validation_kind"] == "diagnostic", doc
-    assert {o["op"] for o in doc["operations"]} == {"diag_cudf_polars", "diag_dask_cudf", "diag_rmm", "diag_cuml_kmeans", "diag_cugraph_pagerank"}
-    assert {o["actual_backend"] for o in doc["operations"]} == {"rapids-diagnostic-gpu"}
-    stage, doc = run_stage("gpu_stage_16.py", tmp_path / "bad", monkeypatch, body, mode="diag_broken") if (tmp_path / "bad").mkdir() is None else (None, None)
+    assert {o["op"]: o["actual_backend"] for o in doc["operations"]} == {"dedupe_exact_cupy": "cupy-gpu", "jaccard_pairs": "cupy-gpu"}
+    assert doc["capabilities"]["available"] == {"cupy": True, "cudf": False, "cuvs": True}
+    assert {n["op"] for n in doc["not_run"]} == {"filter", "profile", "aggregate"} and all("cudf" in n["reason"] for n in doc["not_run"])
+    assert "dry_run_plans" not in doc  # the resolver dry run is opt-in
+    stage, doc = run_stage("gpu_stage_16.py", tmp_path / "bad", monkeypatch, {}, mode="wrong_dedupe") if (tmp_path / "bad").mkdir() is None else (None, None)
     assert doc["status"] == "GPU_INTEGRATION_FAILED"
 
 
@@ -218,7 +214,9 @@ def test_stage_18_records_timings_only_for_results_that_match_the_cpu(tmp_path, 
     stage, doc = run_stage("gpu_stage_18.py", tmp_path, monkeypatch, body)
     assert doc["status"] == "GPU_INTEGRATION_PASS" and doc["validation_kind"] == "benchmark", doc
     timings = doc["benchmark"]["gpu_end_to_end"]
-    assert set(timings) == {"filter", "dedupe_exact", "aggregate"} and all(v["result_equals_cpu"] and v["runs"] == 3 for v in timings.values())
+    assert set(timings) == {"dedupe_exact_cupy"} and {n["op"] for n in doc["not_run"]} == {"filter", "aggregate"}
+    assert all(v["result_equals_cpu"] and v["runs"] == 3 for v in timings.values())
+    assert set(timings) == {"dedupe_exact_cupy"} and all(v["result_equals_cpu"] and v["runs"] == 3 for v in timings.values())
     assert "faster" not in json.dumps(doc).lower() and "speedup" not in json.dumps(doc["benchmark"]).lower().replace("no speed claim", "")
 
 

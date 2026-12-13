@@ -6,8 +6,8 @@
 # -> SHA-256 manifest -> independent integrity re-check -> report.
 #
 # * Default (laptop or molab, no GPU needed): CPU path, status `CPU_ONLY` when every check passes.
-# * `ATALLA_ENGINE=gpu` (molab only, explicit): additionally runs the SDK's cuDF path and reads the
-#   **actual** backend recorded per step. Only an observed `cudf-gpu` step with results equal to the CPU
+# * `ATALLA_ENGINE=gpu` (molab only, explicit): additionally runs the SDK worker's CuPy dedupe step and reads the
+#   **actual** backend recorded per step. Only an observed `rapids-worker-gpu` step (worker backend `cupy-gpu`) with results equal to the CPU
 #   run can earn `GPU_VALIDATED`; a requested-but-unused or failed GPU is reported as such.
 # * The manifest is not trusted to certify itself: outputs are hashed independently, hashes recorded
 #   outside the manifest are compared, and a tamper test (including a rewritten manifest) must be caught.
@@ -234,19 +234,24 @@ if REQUESTED_ENGINE == "gpu":
         restore_env(saved)
     if gpu_run and cpu_run:
         history = {m["op"]: m for m in gpu_run[1]["history"]}
-        GPU_CAPABLE = {"filter", "dedupe_exact", "profile", "aggregate"}  # steps the SDK worker implements
+        GPU_CAPABLE = {"dedupe_exact"}  # the SDK worker's CuPy-only path; filter/profile/aggregate need cuDF, which molab's environment cannot take
         step_records = []
         for step_op, step in history.items():
-            requested = "rapids-worker-gpu" if step_op in GPU_CAPABLE else "polars-cpu (no GPU implementation)"
+            requested = ("rapids-worker-gpu" if step_op in GPU_CAPABLE
+                         else "polars-cpu (needs cuDF, not installable in this environment)" if step_op in {"filter", "profile", "aggregate"}
+                         else "polars-cpu (no GPU implementation)")
             step_records.append({"op": step_op, "requested_backend": requested, "actual_backend": step["backend"],
+                                 "worker_backend": (step.get("rapids") or {}).get("backend"),
+                                 "same_interpreter": (step.get("rapids") or {}).get("same_interpreter"),
                                  "fallback_reason": step.get("fallback_reason"),
                                  "gpu_verified_fields": (step.get("rapids") or {}).get("gpu_verified_fields"),
                                  "cpu_only_fields": (step.get("rapids") or {}).get("cpu_only_fields"),
                                  "synchronized": (step.get("rapids") or {}).get("synchronized")})
         ev.data["extra"]["gpu_phase_steps"] = step_records
         ev.data["extra"]["gpu_phase_backends"] = {r["op"]: r["actual_backend"] for r in step_records}
-        ev.data["extra"]["rapids_bootstrap"] = {"status": rapids_state["status"], "profile": RAPIDS_PROFILE,
-                                                "failure_code": rapids_state.get("failure_code"), "lock": rapids_state.get("lock")}
+        ev.data["extra"]["rapids_bootstrap"] = {"status": rapids_state["status"], "profile": RAPIDS_PROFILE, "tiers": rapids_state.get("tiers"),
+                                                "failure_code": rapids_state.get("failure_code"), "lock": rapids_state.get("lock"),
+                                                "plan": rapids_state.get("plan")}
         gpu_steps = [r for r in step_records if r["actual_backend"] == "rapids-worker-gpu"]
         wrongly_cpu = [r["op"] for r in step_records if r["requested_backend"] == "rapids-worker-gpu" and r["actual_backend"] != "rapids-worker-gpu"]
         same = pl.read_parquet(gpu_run[0] / "clean.parquet").equals(pl.read_parquet(cpu_run[0] / "clean.parquet"))
@@ -256,8 +261,13 @@ if REQUESTED_ENGINE == "gpu":
             ev.check("mixed pipeline: CPU-only steps are reported as CPU, never as GPU",
                      all(r["actual_backend"] == "polars-cpu" for r in step_records if r["requested_backend"].startswith("polars-cpu")))
             ev.check("mixed pipeline: every GPU-capable step ran on the GPU (a fallback is a failure here)", not wrongly_cpu, fell_back=wrongly_cpu)
-            ev.check("mixed pipeline: the GPU profile names its GPU-verified and CPU-only fields",
-                     all(r["gpu_verified_fields"] and r["cpu_only_fields"] for r in gpu_steps if r["op"] == "profile"))
+            ev.check("mixed pipeline: the GPU dedupe step names the CuPy backend (cupy-gpu), not cuDF",
+                     all(r["worker_backend"] == "cupy-gpu" for r in gpu_steps if r["op"] == "dedupe_exact"))
+            ev.check("mixed pipeline: the worker ran in this notebook's own environment (no separate interpreter)",
+                     all(r["same_interpreter"] is True for r in gpu_steps))
+            ev.check("mixed pipeline: CPU steps that need cuDF say so",
+                     all("cudf" in (r["fallback_reason"] or "").lower() for r in step_records if r["op"] in {"filter", "profile", "aggregate"}
+                         and r["actual_backend"] == "polars-cpu" and r["op"] in history))
             ev.set_backend("gpu", "rapids-worker-gpu (" + ", ".join(r["op"] for r in gpu_steps) + "); other steps polars-cpu", gpu=True)
             STATUS = "GPU_VALIDATED"
         else:
@@ -295,7 +305,7 @@ if cpu_run:
     ev.artifact(export_dir / "workspace" / "clean.jsonl", "dataset-jsonl", rows=len(expected_exported), ship=False)
     ev.data["extra"].update({"exported_rows": len(expected_exported), "manifest_sha256": handoff["manifest_sha256"]})
 ev.limit("CPU run: synthetic data, pattern-based PII masking (not anonymization), no performance claim.")
-ev.limit("The SDK worker implements filter, dedupe_exact, profile (CPU profile cross-verified on the GPU) and aggregate; every other step runs on the CPU and is reported as such.")
+ev.limit("In molab's environment the SDK worker has the CuPy-only dedupe_exact; filter, profile and aggregate need cuDF, which cannot be added without breaking declared pins, so they run on the CPU and are reported as such.")
 ev.finalize(STATUS if not ev.failed_checks() else "FAILED")
 ev.write()
 print(ev.summary())

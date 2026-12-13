@@ -1,7 +1,7 @@
 # ---- GPU stage 12: optional GPU preprocessing (exact duplicate removal of tidy instruction/response pairs) ----------
 # Everything else in this notebook (tokenization, SFT/RAG formatting, grouped splits) stays on the CPU on purpose.
 def gpu12_run():
-    stage = gpu_new_stage("SDK RAPIDS worker: exact duplicate removal of tidy (instruction, response) pairs before the split, vs the CPU result. "
+    stage = gpu_new_stage("SDK RAPIDS worker on CuPy: exact duplicate removal of tidy (instruction, response) pairs before the split, vs the CPU result. "
                           "Formatting, splitting and RAG chunking remain CPU-only by design.", "sdk_worker")
     if rapids_python is None or ev.data["status"] != "PASS":
         stage["reason"] = rapids_state.get("reason") or "the CPU validation of this notebook did not PASS"
@@ -19,9 +19,11 @@ def gpu12_run():
     saved = gpu_worker_env()
     try:
         worker = sdk_rapids.RapidsWorker()
-        gpu_operation(stage, "dedupe_exact", lambda: sdk_rapids.dedupe_exact(frame, ["instruction", "response"], worker),
+        worker.probe(("cupy",), detect=())
+        gpu_check(stage, "CuPy smoke ran in a fresh worker process of this environment", True)
+        gpu_operation(stage, "dedupe_exact_cupy", lambda: sdk_rapids.dedupe_exact(frame, ["instruction", "response"], worker, engine="cupy"),
                       lambda got: got[0].equals(cpu_kept) and got[1].equals(cpu_dropped))
-        stage["backend"]["actual"] = "rapids-worker (cudf-gpu dedupe_exact)"
+        stage["backend"]["actual"] = "rapids-worker (cupy-gpu dedupe_exact_cupy)"
     finally:
         gpu_restore_env(saved)
     return gpu_finish(stage)

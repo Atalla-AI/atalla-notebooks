@@ -44,7 +44,11 @@ PLAIN = {
     "17-duckdb-marimo-sql": ("cpu", "PASS expected", "DuckDB vs Polars vs the SDK sql step; marimo SQL preview is not evidence"),
     "18-gpu-benchmark": ("cpu+optional-gpu", "CPU_ONLY expected; GPU timings only from a molab run", "measurement only; no speedup claim"),
     "19-sm120-same-binary": ("cpu", "NOT_RUN without 06/07 evidence", "compares library hashes of supplied 06/07 evidence; builds nothing"),
+    "20-molab-environment-inventory": ("cpu", "PASS expected (inventory only; not GPU evidence)", "stdlib-only snapshot of installed packages with Requires-Dist, three fingerprints, GPU facts; works before the SDK is installed"),
+    "21-molab-dependency-plan": ("cpu", "PASS expected (plans only; ACCEPT is not GPU validation)", "pip dry-run plans per profile verified by atalla.compatibility; installs nothing"),
+    "22-molab-compatibility-drift": ("cpu", "PASS expected (self-test synthetic; comparison needs your snapshots)", "snapshot drift incl. metadata changes at unchanged versions; re-evaluates saved plans"),
 }
+PASTE = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift"]
 
 
 def sha(path: Path) -> str:
@@ -66,6 +70,12 @@ def build() -> dict:
                           "expected_mode": mode, "expected_status": expectation, "notes": note,
                           "sdk_pin": SDK_PIN, "remaining_validation":
                           "GPU path pending a founder-run molab session" if "gpu" in mode else "none beyond CI"})
+    for name in PASTE:
+        file = ROOT / "paste" / f"{name}.py"
+        notebooks.append({"file": f"paste/{name}.py", "sha256": sha(file), "format": "cell-paste-script",
+                          "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py", "immutable": False,
+                          "expected_mode": "cpu", "notes": "ordinary '# %%' cells of the same notebook; no main function, guard or app.run",
+                          "sdk_pin": SDK_PIN, "remaining_validation": "none beyond CI"})
     # 09 replaced the failed historical notebook (ModuleNotFoundError: atalla)
     return {"schema": "atalla.notebook-manifest/1", "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
             "sdk": {"distribution": "atalla-ai", "repository": "Atalla-AI/atalla", "pin": SDK_PIN},

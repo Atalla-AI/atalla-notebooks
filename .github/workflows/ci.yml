@@ -7,12 +7,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Static source rules (no custom environments, no target trees, no loader paths, import-only native apps) from the shared, pinned workflow.
+  sources-paste:
+    uses: Atalla-AI/atalla-actions/.github/workflows/notebook-ci.yml@e8180497f1bcd08849198eb229842bf3b74e021a
+    with: {directory: paste, actions-ref: e8180497f1bcd08849198eb229842bf3b74e021a}
+  sources-native:
+    uses: Atalla-AI/atalla-actions/.github/workflows/notebook-ci.yml@e8180497f1bcd08849198eb229842bf3b74e021a
+    with: {directory: ".", glob: "no-match-*.py", native-glob: "2[0-2]-*.py", actions-ref: e8180497f1bcd08849198eb229842bf3b74e021a}
   notebooks:
     # Positive suite: the pinned SDK is installed and REQUIRED, so a failed install fails the job
     # instead of silently skipping the integration tests.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1", ATALLA_REQUIRE_SDK: "1"}
+    env: {CUDA_VISIBLE_DEVICES: "", ATALLA_CPU_ONLY: "1", ATALLA_REQUIRE_SDK: "1", ATALLA_TEST_NETWORK: "1"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -23,7 +30,7 @@ jobs:
           python -m pip install "pytest>=9" numpy "atalla-ai @ git+https://github.com/Atalla-AI/atalla@${pin}"
       - run: python scripts/build_marimo_notebooks.py --check
       - run: python scripts/update_manifest.py --check
-      - run: python -m py_compile [0-1][0-9]-*.py
+      - run: python -m py_compile [0-2][0-9]-*.py paste/*.py
       - name: Tests (no skips allowed in this job)
         shell: bash
         run: |

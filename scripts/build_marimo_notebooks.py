@@ -31,7 +31,10 @@ NAMES = [
     "11-embedding-similarity-and-cuvs", "12-ai-training-dataset-preparation",
     "13-atalla-sdk-end-to-end", "14-firebase-artifact-integration",
     "15-release-evidence-export", "16-rapids-preflight", "17-duckdb-marimo-sql", "18-gpu-benchmark", "19-sm120-same-binary",
+    "20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift",
 ]
+PASTE_NAMES = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift"]  # ordinary cell scripts
+PASTE_DIR = ROOT / "paste"
 RAPIDS_NOTE = """\
 
 > **GPU first cell (opt-in).** Nothing GPU-related runs unless you set `ATALLA_ENABLE_GPU=1` (or
@@ -339,8 +342,26 @@ def render(name: str) -> str:
         if unresolved:
             raise SystemExit(f"{name}: undefined names in the {key} cell: {sorted(unresolved)}")
         out.append(cell(params, cells[key], returns=later))
-    out.append('if __name__ == "__main__":\n    app.run()\n')
+    if name not in PASTE_NAMES:  # 09-19 keep the guard (existing headless tooling); the new 20-22 apps are import-only, with no guard or app.run
+        out.append('if __name__ == "__main__":\n    app.run()\n')
+    else:
+        out[-1] = out[-1].rstrip("\n") + "\n"
     return "".join(out)
+
+
+def render_paste(name: str) -> str:
+    """Ordinary sequential `# %%` script: the body with the shared prelude substituted in place and every cell marker kept.
+    No marimo, no main function, guard or app.run."""
+    pins = json.loads((SRC / "pins.json").read_text())
+    prelude = (SRC / "prelude.py").read_text().replace("@@SDK_PIN@@", pins["SDK_PIN"]).strip("\n")
+    body = (SRC / f"{name}.body.py").read_text()
+    marker = "\n# @@PRELUDE@@\n"
+    if body.count(marker) != 1:
+        raise SystemExit(f"{name}.body.py needs exactly one '# @@PRELUDE@@' line")
+    head = ("# Paste each '# %%' block into its own molab cell, in order (or run this file top to bottom). Generated from\n"
+            f"# notebook_src/{name}.body.py; the native marimo app of the same notebook is in the repository root.\n"
+            "# No environment is created and nothing is installed unless you opt in (ATALLA_ALLOW_INSTALL=1).\n\n")
+    return head + body.replace(marker, "\n" + prelude + "\n").rstrip("\n") + "\n"
 
 
 def main(argv: list[str]) -> int:
@@ -348,11 +369,16 @@ def main(argv: list[str]) -> int:
     for name in [a for a in argv if not a.startswith("--")] or NAMES:
         text = render(name)
         target = ROOT / f"{name}.py"
-        if "--check" in argv:
-            if not target.exists() or target.read_text() != text:
-                stale.append(name)
-        else:
-            target.write_text(text)
+        pairs = [(target, text)]
+        if name in PASTE_NAMES:
+            PASTE_DIR.mkdir(exist_ok=True)
+            pairs.append((PASTE_DIR / f"{name}.py", render_paste(name)))
+        for path, content in pairs:
+            if "--check" in argv:
+                if not path.exists() or path.read_text() != content:
+                    stale.append(str(path.relative_to(ROOT)))
+            else:
+                path.write_text(content)
     if stale:
         print("stale notebooks (run scripts/build_marimo_notebooks.py):", *stale, sep="\n  ")
         return 1

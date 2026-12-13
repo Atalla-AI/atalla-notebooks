@@ -299,7 +299,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "f68ef21ea1a1147d171aaf11e07a76bd13064d84"  # immutable commit this notebook set was validated against
+    SDK_PIN = "50f241a67b2be1bd91219e1c32c19a39bc388a93"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",

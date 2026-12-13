@@ -106,6 +106,22 @@ requirements are reported as `SDK_REQUIREMENTS_UNMET`, not installed behind your
 Evidence is sanitized (tokens, URLs, UUIDs, e-mails, home paths, IPs removed; dataset files are listed by hash
 only). Full tracebacks stay in `<output>/<notebook>/private/`, which is never zipped.
 
+## Notebooks 20–22: environment inventory, dependency plans, drift (CPU, read-only)
+
+Two formats of each, generated from the same `notebook_src/NN-*.body.py`: **ordinary `# %%` cell scripts in `paste/`** (paste each block into a molab
+cell, or run top to bottom) and **import-only native marimo apps** in the repository root (no `main`, guard or `app.run`).
+
+| Notebook | Needs | Does | Does not |
+|---|---|---|---|
+| `20-molab-environment-inventory` | nothing (standard library) | snapshot of every installed distribution with `Requires-Dist`, `Provides-Extra`, wheel tags, `RECORD` digest; ABI, platform, `pip`/`marimo`, `pip check`, `nvidia-smi` facts, CuPy driver/runtime API numbers if CuPy exists; three fingerprints (`versions`, `metadata`, `environment`); evidence ZIP | install anything; say what *works* |
+| `21-molab-dependency-plan` | the SDK (`ATALLA_ALLOW_INSTALL=1` once) | `pip install --dry-run --report` per profile with every installed package pinned, checked by `atalla.compatibility`; blocked plans show the dependency chain | install anything; promote a profile; prove GPU compatibility |
+| `22-molab-compatibility-drift` | the SDK | diff of two snapshots incl. metadata changes at an unchanged version; re-evaluates saved plans against the newer snapshot; always runs a labelled **synthetic** self-test | observe molab between your snapshots |
+
+Environment variables: `ATALLA_PROFILES`, `ATALLA_PLAN_NETWORK=0`, `ATALLA_NVIDIA_INDEX=1`, `ATALLA_SNAPSHOT` (21); `ATALLA_SNAPSHOT_A`, `ATALLA_SNAPSHOT_B`,
+`ATALLA_PLANS_A` (22). An `ACCEPT` plan means *metadata-compatible with that exact environment now*; it is not GPU validation. Notebooks 09–19 keep the
+`if __name__ == "__main__"` guard (existing headless tooling); notebook 09 still carries the historical venv first cell and is **not yet** rewritten to the
+molab-native profile.
+
 ## Tests
 
     python3.13 -m pytest -q tests          # needs pytest; SDK-dependent tests skip without atalla-ai

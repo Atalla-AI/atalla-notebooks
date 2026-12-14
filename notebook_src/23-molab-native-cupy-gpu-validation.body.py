@@ -132,9 +132,14 @@ if cu_atalla_ready:
         cu_ok = cu_kept.equals(cu_kept_ref) and cu_dropped.equals(cu_dropped_ref) and gv_atalla_evidence_ok(cu_evidence, "cupy-gpu")
         cu_results.append({"case": cu_name, "ok": cu_ok, "kept": cu_kept.height, "dropped": cu_dropped.height, "evidence": cu_evidence["rapids"]})
         ev.check(f"Atalla GPU dedupe_exact ({cu_name}) equals the CPU reference, row order included, with cupy-gpu worker evidence", cu_ok)
+    # The released GPU worker documents "rows must be 1..N": an empty frame is an explicit, bounded rejection (not a silent CPU fallback).
     cu_empty = cu_frame().clear()
-    cu_empty_got = ev.guarded("dedupe_exact on an empty frame", cu_rapids.dedupe_exact, cu_empty, ["i"], cu_worker, "cupy")
-    ev.check("an empty frame returns an empty result", cu_empty_got is not None and cu_empty_got[0][0].height == 0 and cu_empty_got[0][1].height == 0)
+    try:
+        cu_rapids.dedupe_exact(cu_empty, ["i"], cu_worker, "cupy")
+        cu_empty_rejected = False
+    except CuUnavailable as cu_error:
+        cu_empty_rejected = "rows must be" in str(cu_error)
+    ev.check("an empty frame is rejected explicitly by the GPU worker (documented 1..N rows), not silently computed", cu_empty_rejected)
     try:
         cu_rapids.dedupe_exact(cu_pl.DataFrame({"f": [1.0, 1.0]}), ["f"], cu_worker, "cupy")
         cu_float_rejected = False

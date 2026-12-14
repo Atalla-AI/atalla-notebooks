@@ -1,0 +1,67 @@
+{
+  "schema": "atalla.notebook-manifest-series2/1",
+  "note": "Notebooks 25-34. Separate from NOTEBOOK_MANIFEST.json (00-24).",
+  "prelude2_sha256": "652914eabc16b8f495ad39ce71eaf599690d1b7efa35fe5072433d2bb1cc1ee2",
+  "notebooks": [
+    {
+      "name": "25-live-environment-inventory",
+      "source_sha256": "7b012f40de788fd218c970b6c2cc35aeb5b3fc156c6e1d47d06dcad7ca6401bb",
+      "paste_sha256": "df93dd42f1df0a67f9113a4e46b865ccd69f0c5ad23fc4b7887e18556ca65786",
+      "app_sha256": "7dbf0f655ddd3415e6ef8cc836416c7ddc8e3939da72780cd61e608165c292da"
+    },
+    {
+      "name": "26-dependency-planner",
+      "source_sha256": "0c3fa29e3fbfc62f7d8d36884ab7941d527ac9c7c316ae030c0601788ab454f3",
+      "paste_sha256": "b68c3f9944238f283183a049075907a5cb577c7847f1fe56a74120178d94d170",
+      "app_sha256": "2a055be294849d5a7ed13a5dc77ec2231d263cb0694254103446eeaf5a58f14d"
+    },
+    {
+      "name": "27-native-sm120-build-and-reproducibility",
+      "source_sha256": "dc4319d53bc730b8bf4bde65e777a170a6d0af8a401bc150a2932f8e043b8b67",
+      "paste_sha256": "cc0e42dfc63fa98e668db680754eee4c31b7451a6b3717e6d663b08d65e756bf",
+      "app_sha256": "0c800d61e9af6e1b1d5230db6f9df7a83b8f23b5b1d39013dc1802cbb6ff185f"
+    },
+    {
+      "name": "28-vllm-source-build-preflight",
+      "source_sha256": "19b77a56a7f76c5a0368bee14d0f8b7cad8640adc9272213aeecfa54ab05b2df",
+      "paste_sha256": "e3a722b723aa4fc9040d63f2b7f8983384d2491ee691a03682a6cbf8fcbad8a0",
+      "app_sha256": "4bb4cffa08164cce91d80d0b54650fd02504de2db98e1841d54819dcccf686c1"
+    },
+    {
+      "name": "29-wheel-audit-and-guarded-install",
+      "source_sha256": "282ec0a26d5b035d2585b49ab1289a246d87b7dd36551581ecf9eb16a74c2a8a",
+      "paste_sha256": "1d7b725db5a7804a44c8f2301cbfb9271fbc1e826db8eeafd6193f50d1333995",
+      "app_sha256": "a46dce61ad5f08dbf3abff7fec31320bc00b3839b26c31f2029713411b829ddd"
+    },
+    {
+      "name": "30-transformers-gpu-reference-inference",
+      "source_sha256": "01181d96f266048816cc8f9241b843d102db6b0f7dff942ab47293488f5582ad",
+      "paste_sha256": "55b9aee24b616abcb6401a03fd7fdd0e38ca0bd5f74319c9c675f07fb77c699b",
+      "app_sha256": "02252952ae29120329e4e26b028eb81eece7d44c75980bfff9af323ad01f2749"
+    },
+    {
+      "name": "31-streaming-structured-tools-cancel",
+      "source_sha256": "29e4f5e419235af9387d7cf7f5739e3235c2ada3a8a0144e59c762a22e4e60b2",
+      "paste_sha256": "2838d54f46ae47922c3b4bec0f54a314e8854f6c68db35368afe2ac7beb9aa25",
+      "app_sha256": "fc27dc8f94b8fb36784a7ce24fd7b69377999420a6c8647915073120de2126a2"
+    },
+    {
+      "name": "32-gpu-data-and-inference-coexistence",
+      "source_sha256": "9ab379ba17dee88de6ed3d55c72298282678a6fd5e6fd0f53feb70ac7c8203c6",
+      "paste_sha256": "564bfe81358ffd78ddbe618fb32cc3584989f073bef6f54df4ecd5003c854712",
+      "app_sha256": "f712166892a63eb4b7a1b7793bb32b8fd9cae072bdf1bd0f1e72ca5ce50d73a2"
+    },
+    {
+      "name": "33-local-transport-contract-and-notebook-chat",
+      "source_sha256": "94ebb766d87676b4992787570551a1563a3bc243557e36e3c3a5e475d9347e3b",
+      "paste_sha256": "0dd224461d5d6bf2fe47aaf1a54d5f3c71da928fac6e2cb0cfd6280b414bd542",
+      "app_sha256": "b1cf81d2c0c538a603a1b6c7c479f299070a1684399fbf0dd49bd18ce3861a2c"
+    },
+    {
+      "name": "34-release-evidence-export",
+      "source_sha256": "ec98a84066b493b367817dc9f0f6dcdb3da683eb719385dc1f14e44c4f98bad2",
+      "paste_sha256": "4d73bc0a0c5a107f2ecc4660eb8b50205b314fcfea47c1c12bd8e9d2de754b37",
+      "app_sha256": "035ca72fea8201633f85321710943776bb1d96c9cfe65619223e05e0a8be0845"
+    }
+  ]
+}

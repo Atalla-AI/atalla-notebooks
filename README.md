@@ -53,9 +53,9 @@ to the checks listed in its evidence.
 
 * Every notebook: title, imports (the founder's import block, verbatim from `notebook_src/rapids_first_cell_reference.py`),
   the Atalla checks, an evidence cell with **download buttons** and a status gate.
-* **Notebooks 10, 11, 12, 13, 16 and 18 carry the molab-native dependency cell** (`notebook_src/native_deps.py`) directly after the imports.
+* **Notebooks 10, 11, 12, 13, 16 and 18 carry the molab-native dependency step** (`notebook_src/native_deps_canonical.py`), which runs right after the release-verified SDK step and uses the SDK's own resolver and guarded installer (no second policy engine).
   It is an ordinary Python cell: no virtual environment, no uv environment, no `--target` folder, no custom launcher, no library-path edits.
-  It is **opt-in** (`ATALLA_ENABLE_GPU=1` or `ATALLA_ENGINE=gpu`, set once before opening the notebook) and never runs with `ATALLA_CPU_ONLY=1`.
+  It is **opt-in** (`ATALLA_ENABLE_GPU=1`; installing an ACCEPT plan additionally needs `ATALLA_ALLOW_GPU_INSTALL=1`) and never runs with `ATALLA_CPU_ONLY=1`. Notebooks 23 and 24 are the focused CuPy and cuVS validations; run them first.
   1. It reads what molab preinstalled and **reuses** every requested package that is already installed.
   2. For the rest it asks pip's own resolver (`pip install --dry-run --report`) what is needed.
   3. It **verifies that plan against the declared requirements of everything that stays installed**, including pins that arrive through

@@ -408,7 +408,12 @@ def render(name: str) -> str:
         cut = ("\n" + body).index(marker)
         cells["setup"], cells["body"] = body[:max(cut - 1, 0)].rstrip("\n") + "\n", body[max(cut, 0):].lstrip("\n") if cut else body
     if name in NATIVE_TIERS:
-        cells["bootstrap"] = (SRC / "native_deps.py").read_text().replace("@@DEPS_TIERS@@", repr(NATIVE_TIERS[name]))
+        # The canonical dependency step needs the SDK, so it runs inside the body cell directly after the release-verified SDK step.
+        canonical = (SRC / "native_deps_canonical.py").read_text().replace("@@DEPS_TIERS@@", repr(NATIVE_TIERS[name]))
+        head, sep, tail = cells["body"].partition("\n")
+        if not head.startswith("atalla = require_sdk("):
+            raise SystemExit(f"{name}: the body must start with the SDK step")
+        cells["body"] = head + "\n\n" + canonical.rstrip("\n") + "\n\n" + tail
     elif gpu:
         cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
     if stage_file:

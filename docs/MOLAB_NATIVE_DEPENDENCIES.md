@@ -22,11 +22,13 @@ needs numba `<0.65` (a downgrade) and `nvidia-nvjitlink>=13.4`. And **torch 2.11
 
 ## Design
 
-The dependency cell (`notebook_src/native_deps.py`) is ordinary Python in the notebook's own interpreter and uses that interpreter's pip.
-It reuses compatible preinstalled packages, asks pip's resolver for the rest (`--dry-run --report`), **verifies the plan against every kept
-package's declared requirements with extras expanded**, constrains and re-resolves, and installs only a verified plan with
-`--no-deps --require-hashes --only-binary=:all:`. If no plan keeps everything, it reports `DEPENDENCY_BLOCKED` with the resolver's message
-and installs nothing. No virtual environment, uv environment, `--target`, launcher, `main` function or library-path edit is used.
+The dependency step (`notebook_src/native_deps_canonical.py`) runs in the notebook's own interpreter after the SDK release is verified. It asks the SDK's
+canonical engine (`atalla.compatibility.resolver.plan_profile`) for a FRESH plan against this exact environment: pip dry run, full requirement graph with
+extras and markers, wheel tags, hashes, protected baseline. Only an `ACCEPT` plan can be installed, only with `ATALLA_ALLOW_GPU_INSTALL=1`, and only through
+the SDK's guarded installer (`--no-deps --require-hashes --only-binary=:all:`, post-install check). A blocked plan reports `DEPENDENCY_BLOCKED` with the
+resolver's reasons and installs nothing. No virtual environment, uv environment, `--target`, launcher, `main` function or library-path edit is used.
+The earlier independent policy engine (`native_deps.py`) was removed on 2026-12-14. Notebook 09 keeps its historical isolated full-RAPIDS first cell as an
+optional path; it is not a molab-native recommendation.
 
 ## Dry-run results (`evidence/dec15-resolver-evidence.json`)
 

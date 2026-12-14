@@ -44,24 +44,21 @@ def gpu16_run():
             stage["not_run"].append({"op": "cuvs_search", "reason": "cuvs-cu13 is not installed; notebooks 11 and 16 request it as a tier"})
         stage["backend"]["actual"] = "rapids-worker (cupy-gpu" + (", cuvs-gpu" if available.get("cuvs") else "") + ")"
         if os.environ.get("ATALLA_PREFLIGHT_ALL_TIERS") == "1":
-            before = [s for s in rapids_state["steps"] if s["label"] == "pip freeze"]
-            freeze_before = deps_run("pip freeze", [sys.executable, "-m", "pip", "freeze"], DEPS_TIMEOUTS["freeze"], deps_env())
-            index = deps_installed()
-            timeouts = dict(DEPS_TIMEOUTS)
-            DEPS_TIMEOUTS["resolve"] = 600
+            from atalla.compatibility import inventory as pf_inventory
+            from atalla.compatibility import resolver as pf_resolver
+
+            snapshot_before = pf_inventory.collect_live(with_gpu=False)
             plans = []
-            try:
-                for tier, requirements in DEPS_BLOCKED_TIERS.items():
-                    scratch = Path(tempfile.mkdtemp(prefix="atalla-preflight-"))
-                    outcome, found, message = deps_plan(requirements, index, scratch, rounds=4)
-                    plans.append({"tier": tier, "requested": requirements, "dry_run_status": outcome,
-                                  "changes": None if not found else found["changed"], "message": deps_clean(message, 800) if message else None})
-            finally:
-                DEPS_TIMEOUTS.update(timeouts)
-            freeze_after = deps_run("pip freeze", [sys.executable, "-m", "pip", "freeze"], DEPS_TIMEOUTS["freeze"], deps_env())
+            for tier, requirements in DEPS_BLOCKED_TIERS.items():  # canonical read-only plans: pip dry run + the SDK verifier; nothing is installed
+                result = pf_resolver.plan(snapshot_before, requirements)
+                plans.append({"tier": tier, "requested": requirements, "dry_run_status": result["status"], "install_allowed": result["install_allowed"],
+                              "additions": [f"{a['name']}=={a['version']}" for a in (result.get("verdict") or {}).get("additions", [])],
+                              "message": sanitize(" | ".join(str(x) for x in (result.get("explanation") or result.get("resolver", {}).get("conflict") or [])[:4]))[:800] or None})
+            snapshot_after = pf_inventory.collect_live(with_gpu=False)
             stage["dry_run_plans"] = plans
-            gpu_check(stage, "the dry-run preflight changed nothing (pip freeze is identical before and after)",
-                      bool(freeze_before and freeze_after and freeze_before.stdout == freeze_after.stdout))
+            gpu_check(stage, "the dry-run preflight changed nothing (versions and metadata fingerprints are identical before and after)",
+                      snapshot_before["fingerprints"]["versions"] == snapshot_after["fingerprints"]["versions"]
+                      and snapshot_before["fingerprints"]["metadata"] == snapshot_after["fingerprints"]["metadata"])
     finally:
         gpu_restore_env(saved)
     return gpu_finish(stage)

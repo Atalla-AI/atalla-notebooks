@@ -129,7 +129,7 @@
     },
     {
       "file": "10-deduplication-and-privacy.py",
-      "sha256": "f6f00bfacbae310bf3a5fed2e6dbd0b7850ddfd99ce2bc0bf1ddcbf9cdcce586",
+      "sha256": "47476e08bc606d05c27cdf5b57dc255416290990d6b7521f63c56bdc77d42170",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -141,7 +141,7 @@
     },
     {
       "file": "11-embedding-similarity-and-cuvs.py",
-      "sha256": "b011736bb655f709b3c5d1275deec95c0a471ee370bed1b65f4934b4544d20fd",
+      "sha256": "29c6d8a9222ac582f480453062d5f4ffbfd1a517c1d47b95c52ba3b02647d89c",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -153,7 +153,7 @@
     },
     {
       "file": "12-ai-training-dataset-preparation.py",
-      "sha256": "5e70aa849805edeadb26bb714fa31abedc7b64e1dcbfc66e927099d59cdfc1f2",
+      "sha256": "f38c3723d70659fac49b8e063ea1cb702b8f5dcf41a3f18981d45f49a601cfa6",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -165,7 +165,7 @@
     },
     {
       "file": "13-atalla-sdk-end-to-end.py",
-      "sha256": "b8fed4600163b911602f5c732bfba26db43821c46a5825db3355d749a32abb0f",
+      "sha256": "e70329f87adc561d4385e2cad02a126742053f9c3414e816d674b65d6d14e40c",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -201,7 +201,7 @@
     },
     {
       "file": "16-rapids-preflight.py",
-      "sha256": "8c8bca0668f4de167071db34eb1f09cd9c2259b20c24fa483ace56f0ab25cb7e",
+      "sha256": "9da8978c5513c9cbff3c0299b2d2878d0db212e162e2e75e9e776ed12ed8929d",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -225,7 +225,7 @@
     },
     {
       "file": "18-gpu-benchmark.py",
-      "sha256": "484dcc9794821778c216909ed40cb07e6bad1db64d6db1ab916b9d75f7cec6d9",
+      "sha256": "73e7d3a2e4be15eeb0e0b478ea6dc012226358202742d17f980046a5b735b929",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,

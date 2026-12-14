@@ -242,23 +242,56 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
                 "memory": memory}
 
 
-    def own_source_normalized_sha256():
-        """Hash of the notebook's executable code that survives marimo's export formatting (wrapped signatures, decorators, empty cells).
-
-        Found necessary on 2026-12-13: the file exported from molab is formatted differently from the committed app although every cell body is
-        identical. Comparing normalized cell bodies shows that without claiming byte identity. ``None`` when the source file is not readable."""
-        try:
-            tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-        except (NameError, OSError, SyntaxError, UnicodeDecodeError):
-            return None
+    def source_normalized_v1(tree) -> str:
+        """Historical normalization (v1): only ``@app.cell`` bodies. Kept so earlier evidence can still be compared; it ignores ``@app.function``."""
         cells = []
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and any(ast.unparse(d).startswith("app.cell") for d in node.decorator_list):
                 code = "\n".join(ast.unparse(item) for item in node.body if not isinstance(item, ast.Return))
                 if code.strip():
                     cells.append(code)
-        text = "\n#-- cell --\n".join(cells) if cells else ast.unparse(tree)
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return hashlib.sha256(("\n#-- cell --\n".join(cells) if cells else ast.unparse(tree)).encode("utf-8")).hexdigest()
+
+
+    def _decorator_text(node) -> str:
+        """Decorator semantics that survive an export: name and arguments, except marimo's presentation-only ``hide_code``."""
+        parts = []
+        for decorator in node.decorator_list:
+            if isinstance(decorator, ast.Call):
+                kept = [ast.unparse(k) for k in decorator.keywords if k.arg != "hide_code"]
+                arguments = [ast.unparse(a) for a in decorator.args] + kept
+                parts.append(ast.unparse(decorator.func) + ("(" + ",".join(arguments) + ")" if arguments else ""))
+            else:
+                parts.append(ast.unparse(decorator))
+        return "@" + " @".join(parts) if parts else ""
+
+
+    def source_normalized_v2(tree) -> str:
+        """Versioned semantic hash of ALL executable code (``atalla.source-normalization/2``).
+
+        Covers every top-level statement: ``@app.cell`` bodies (without marimo's generated signature and return list), ``@app.function`` and other
+        functions in full (signature, decorators, body), classes, assignments (configuration) and imports. Docstring-only statements are ignored.
+        Formatting, comments and ``hide_code`` do not change it; any change to executable code does. It is NOT byte identity."""
+        parts = []
+        for node in tree.body:
+            if isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant) and isinstance(node.value.value, str):
+                continue
+            if isinstance(node, ast.FunctionDef) and any(ast.unparse(d).split("(")[0] == "app.cell" for d in node.decorator_list):
+                body = "\n".join(ast.unparse(item) for item in node.body if not isinstance(item, ast.Return))
+                if body.strip():
+                    parts.append("cell:" + _decorator_text(node) + "\n" + body)
+                continue
+            parts.append("stmt:" + (_decorator_text(node) + "\n" if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) else "") + ast.unparse(node))
+        return hashlib.sha256("\n#-- unit --\n".join(parts).encode("utf-8")).hexdigest()
+
+
+    def own_source_normalized_sha256(version: int = 2):
+        """Normalized semantic hash of this notebook's source file (see ``source_normalized_v2``); ``None`` when the source is not readable."""
+        try:
+            tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        except (NameError, OSError, SyntaxError, UnicodeDecodeError):
+            return None
+        return source_normalized_v1(tree) if version == 1 else source_normalized_v2(tree)
 
 
     def own_source_sha256():
@@ -277,7 +310,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             self.data = {
                 "schema": EVIDENCE_SCHEMA, "notebook": notebook, "scope": scope,
                 "started_utc": utc_now(), "ended_utc": None, "environment": environment_info(),
-                "notebook_source_sha256": own_source_sha256(), "notebook_source_normalized_sha256": own_source_normalized_sha256(), "sdk": None,
+                "notebook_source_sha256": own_source_sha256(), "notebook_source_normalized_sha256": own_source_normalized_sha256(),
+                "notebook_source_normalization": "atalla.source-normalization/2", "notebook_source_normalized_v1_sha256": own_source_normalized_sha256(1),
+                "notebook_source_scope": "exact exported bytes are notebook_source_sha256; the normalized hashes ignore formatting only", "sdk": None,
                 "backend": {"requested": "cpu", "actual": "cpu"}, "gpu": False, "status": "NOT_RUN",
                 "checks": [], "skipped": [], "artifacts": [], "inputs": [], "errors": [], "notes": [],
                 "limits": [], "extra": {},
@@ -1273,14 +1308,24 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         nothing is installed and the result says exactly what to do next. A developer who sets ``ATALLA_SDK_REF`` or ``ATALLA_STRICT_PROVENANCE=1`` gets
         the older strict VCS-commit verification instead.
         """
-        if "ATALLA_SDK_REF" in os.environ or os.environ.get("ATALLA_STRICT_PROVENANCE") == "1":
-            return require_sdk_vcs(ev, output_root)
-        allowed = bool(allow_install) or os.environ.get("ATALLA_ALLOW_INSTALL") == "1"
         descriptor = RELEASE_PIN["descriptor"]
-        identity, install = sdk_release_identity(), None
+        override = "ATALLA_SDK_REF" in os.environ or os.environ.get("ATALLA_STRICT_PROVENANCE") == "1"
+        if override and os.environ.get("ATALLA_DEVELOPER_MODE") == "1":
+            return require_sdk_vcs(ev, output_root)  # developer/CI only: strict VCS-commit verification, never part of a molab run
+        expected = os.environ.get("ATALLA_EXPECTED_SDK_COMMIT")
+        allowed = bool(allow_install) or os.environ.get("ATALLA_ALLOW_INSTALL") == "1"
+        install = None
+        if override:
+            identity = _blocked("SDK_OVERRIDE_REJECTED", "ATALLA_SDK_REF / ATALLA_STRICT_PROVENANCE select the developer VCS mode, which a molab run does not use",
+                                "Unset ATALLA_SDK_REF and ATALLA_STRICT_PROVENANCE and run again. Nothing was installed or changed.", expected_commit=descriptor["commit"], mode="release-wheel")
+        elif expected and expected.strip().lower() != descriptor["commit"]:
+            identity = _blocked("SDK_OVERRIDE_INCOMPATIBLE", "ATALLA_EXPECTED_SDK_COMMIT names a different commit than this notebook set's pinned release",
+                                "Unset ATALLA_EXPECTED_SDK_COMMIT, or use the notebook set that pins that commit. Nothing was installed or changed.", expected_commit=descriptor["commit"], mode="release-wheel")
+        else:
+            identity = sdk_release_identity()
         if not identity["ok"]:
             stale = "atalla" in sys.modules
-            if identity["code"] in ("PACKAGING_MISSING", "RELEASE_DESCRIPTOR_INVALID"):
+            if identity["code"] in ("PACKAGING_MISSING", "RELEASE_DESCRIPTOR_INVALID", "SDK_OVERRIDE_REJECTED", "SDK_OVERRIDE_INCOMPATIBLE"):
                 pass  # cannot verify anything: never install
             elif identity["code"] == "SDK_NOT_INSTALLED":
                 if not allowed:
@@ -1317,6 +1362,9 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         ev.set_sdk(keep | {"verified": identity["ok"], "release_verified": bool(identity["ok"]), "install_attempted": bool(install and install["attempted"])})
         ev.data["extra"]["sdk_release"] = rel_provenance_record(descriptor, None, identity["ok"], identity.get("checked"), (install or {}).get("requirements"),
                                                                 install)
+        ev.data["extra"]["sdk_release"]["wheel_download"] = ({"status": "DONE" if install and install.get("ok") else "FAILED", "reason": None} if install and install.get("attempted")
+                                                             else {"status": "NOT_RUN", "reason": "an installed artifact was verified (or no install was requested); no wheel was downloaded"})
+        ev.data["extra"]["sdk_release"]["installed_artifact_verified"] = bool(identity["ok"])
         if module is not None:
             return module
         ev.data["errors"].append({"where": "sdk-bootstrap", "type": "DependencyBlocked", "code": identity["code"], "message": sanitize(identity["problem"] or "unknown"),

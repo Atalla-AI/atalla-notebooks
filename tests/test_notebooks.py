@@ -54,8 +54,8 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 
 # --- layout and immutability --------------------------------------------------------------------
-def test_exactly_twenty_three_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(23)]
+def test_exactly_twenty_five_numbered_notebooks():
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(25)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
@@ -70,7 +70,7 @@ def test_manifest_matches_current_marimo_notebooks():
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
     pasted = [n for n in MANIFEST["notebooks"] if n["format"] == "cell-paste-script"]
-    assert len(MANIFEST["notebooks"]) - len(pasted) == 23 and len(pasted) == 3
+    assert len(MANIFEST["notebooks"]) - len(pasted) == 25 and len(pasted) == 5
     for entry in pasted:
         assert sha(ROOT / entry["file"]) == entry["sha256"], "run scripts/update_manifest.py"
 
@@ -389,7 +389,7 @@ def test_install_requires_a_full_commit_sha(tmp_path, ref, sdk_visible):
     if sdk_visible and not (HAVE_SDK or REQUIRE_SDK):
         pytest.skip("atalla-ai is not importable in this interpreter")
     done = run_isolated("09-data-profiling-and-quality", tmp_path, REAL_PATHS if sdk_visible else "",
-                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": ref})
+                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": ref, "ATALLA_DEVELOPER_MODE": "1"})
     assert done.returncode == 2 and "40-character" in done.stdout, done.stdout + done.stderr
     assert blocked_evidence("09-data-profiling-and-quality", tmp_path)["errors"][0]["code"] == "SDK_REF_INVALID"
     assert not (tmp_path / "out" / "_sdk").exists()

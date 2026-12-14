@@ -107,6 +107,8 @@ def execute(name, tmp_path, monkeypatch, fakes, allow_install=True):
     def dedupe(frame, columns, worker, engine="auto"):
         if any(frame.schema[c] in (pl.Float32, pl.Float64) for c in columns):
             raise rapids.EngineUnavailableError("float keys are not validated on the GPU")  # the real function refuses before the worker runs
+        if frame.height == 0:
+            raise rapids.EngineUnavailableError("RAPIDS worker dedupe_exact_cupy failed: UNSUPPORTED_OPERATION: rows must be 1..5000000 (exit 3)")  # real worker behaviour observed on the device
         indexed = frame.with_row_index("__r")
         keep = set(indexed.unique(subset=columns, keep="first", maintain_order=True)["__r"].to_list())
         mask = pl.Series([r in keep for r in range(frame.height)], dtype=pl.Boolean)

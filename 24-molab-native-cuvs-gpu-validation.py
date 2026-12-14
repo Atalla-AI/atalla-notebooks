@@ -90,7 +90,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "ccde6fac37b7db810cdaf9bf3c592b69c679e921"  # immutable commit this notebook set was validated against
+    SDK_PIN = "ce47a9c8a7e8fefdb65b852ec61b52f1929c6697"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -1185,27 +1185,27 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     # pins. Both were produced by the release workflow; neither is read from the network or from the installed package.
     RELEASE_PIN = json.loads(r'''{
      "descriptor": {
-      "commit": "ccde6fac37b7db810cdaf9bf3c592b69c679e921",
+      "commit": "ce47a9c8a7e8fefdb65b852ec61b52f1929c6697",
       "manifest": {
        "filename": "release-manifest.json",
-       "sha256": "7a4f58a06941dadff46d7f0b94ff51336a1ca34545f95893f0e38b013dba50ed",
-       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.8/release-manifest.json"
+       "sha256": "b74dce3051451b98c6d37223e289131b7b640d00eb22d4de699f1e30eb7ea693",
+       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.9/release-manifest.json"
       },
       "package": "atalla-ai",
       "repository": "Atalla-AI/atalla",
       "schema": "atalla.release-descriptor/1",
-      "tag": "v0.1.0-alpha.8",
-      "version": "0.1.0a8",
+      "tag": "v0.1.0-alpha.9",
+      "version": "0.1.0a9",
       "wheel": {
-       "filename": "atalla_ai-0.1.0a8-py3-none-any.whl",
-       "record_sha256": "871d5921290a03f3bec4039c6075356cb84487f7df0d0a1ffd246432e0ce4f3a",
-       "rows_sha256": "94d76d43210a9132d83fd63cd20564835180ad5fece8eb5b83b09d94d7ec54d8",
-       "sha256": "884b80373c56f139330a72e0d8cc66da5757e73aac1d41390ed85c524e152a3d",
-       "size": 131913,
-       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.8/atalla_ai-0.1.0a8-py3-none-any.whl"
+       "filename": "atalla_ai-0.1.0a9-py3-none-any.whl",
+       "record_sha256": "c719dbc488e682f4b15415663fdf47f5b169ffd20d57190ff0ccd295d0146706",
+       "rows_sha256": "7e952c462e82bcdfa7700198f7b3520103508e5feb5e1777ebb0d4c1a7230b33",
+       "sha256": "a53c7d42b8135bc642a4cca08fe4669dd9865f3dcc92a5a1dd9478a482ac2d4f",
+       "size": 132834,
+       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.9/atalla_ai-0.1.0a9-py3-none-any.whl"
       }
      },
-     "manifest_text": "{\n \"assets\": [\n  {\n   \"filename\": \"atalla_ai-0.1.0a8-py3-none-any.whl\",\n   \"sha256\": \"884b80373c56f139330a72e0d8cc66da5757e73aac1d41390ed85c524e152a3d\",\n   \"size\": 131913\n  },\n  {\n   \"filename\": \"atalla_ai-0.1.0a8.tar.gz\",\n   \"sha256\": \"7bdc24925d2c6475e405341706b20d3926c10e88e2b40a92be9e39ec74d77574\",\n   \"size\": 176615\n  },\n  {\n   \"filename\": \"release-validation.json\",\n   \"sha256\": \"c7dcf30f26f6d1537cdf71ae637e24c340dac3d692dbb1ac9823aaa7b9877d1a\",\n   \"size\": 400\n  },\n  {\n   \"filename\": \"compatibility-profiles.json\",\n   \"sha256\": \"7f1728318a39d83e9ad868653e2fe9c50b496b420232aa61f8e81e6c8408cbc8\",\n   \"size\": 2971\n  }\n ],\n \"attestation\": {\n  \"subject\": \"wheel and sdist\",\n  \"verify\": \"gh attestation verify <file> --repo Atalla-AI/atalla\"\n },\n \"build\": {\n  \"pure_python\": true,\n  \"run_id\": \"49176048041\",\n  \"runner\": \"ubuntu-24.04\",\n  \"workflow\": \"release\"\n },\n \"commit\": \"ccde6fac37b7db810cdaf9bf3c592b69c679e921\",\n \"hash_scope\": \"assets above; this file, SHA256SUMS and release-descriptor.json are not listed here (no circular hashes)\",\n \"package\": \"atalla-ai\",\n \"python\": \"3.13\",\n \"repository\": \"Atalla-AI/atalla\",\n \"schema\": \"atalla.release-manifest/1\",\n \"scope\": {\n  \"cpu_alpha\": true,\n  \"gpu_validated\": false,\n  \"stable\": false,\n  \"statement\": \"CPU alpha. No GPU validation of any profile. Full RAPIDS compatibility with molab is blocked or unknown. No GPU dependency is installed.\"\n },\n \"tag\": \"v0.1.0-alpha.8\",\n \"version\": \"0.1.0a8\"\n}\n"
+     "manifest_text": "{\n \"assets\": [\n  {\n   \"filename\": \"atalla_ai-0.1.0a9-py3-none-any.whl\",\n   \"sha256\": \"a53c7d42b8135bc642a4cca08fe4669dd9865f3dcc92a5a1dd9478a482ac2d4f\",\n   \"size\": 132834\n  },\n  {\n   \"filename\": \"atalla_ai-0.1.0a9.tar.gz\",\n   \"sha256\": \"a7484c3612fdc59adcc8ede543e2465dfd7154f27223f9cd63040dc63a904ad9\",\n   \"size\": 179556\n  },\n  {\n   \"filename\": \"release-validation.json\",\n   \"sha256\": \"cf3e6ac63379dfc81d78a32d363a2ba00ecf982314c49a31c1687e383e58ba54\",\n   \"size\": 400\n  },\n  {\n   \"filename\": \"compatibility-profiles.json\",\n   \"sha256\": \"7f1728318a39d83e9ad868653e2fe9c50b496b420232aa61f8e81e6c8408cbc8\",\n   \"size\": 2971\n  }\n ],\n \"attestation\": {\n  \"subject\": \"wheel and sdist\",\n  \"verify\": \"gh attestation verify <file> --repo Atalla-AI/atalla\"\n },\n \"build\": {\n  \"pure_python\": true,\n  \"run_id\": \"49200195687\",\n  \"runner\": \"ubuntu-24.04\",\n  \"workflow\": \"release\"\n },\n \"commit\": \"ce47a9c8a7e8fefdb65b852ec61b52f1929c6697\",\n \"hash_scope\": \"assets above; this file, SHA256SUMS and release-descriptor.json are not listed here (no circular hashes)\",\n \"package\": \"atalla-ai\",\n \"python\": \"3.13\",\n \"repository\": \"Atalla-AI/atalla\",\n \"schema\": \"atalla.release-manifest/1\",\n \"scope\": {\n  \"cpu_alpha\": true,\n  \"gpu_validated\": false,\n  \"stable\": false,\n  \"statement\": \"CPU alpha. No GPU validation of any profile. Full RAPIDS compatibility with molab is blocked or unknown. No GPU dependency is installed.\"\n },\n \"tag\": \"v0.1.0-alpha.9\",\n \"version\": \"0.1.0a9\"\n}\n"
     }''')
 
 
@@ -1420,14 +1420,36 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         "                  'runtime_api': int(c.cuda.runtime.runtimeGetVersion()), 'device': c.cuda.runtime.getDeviceProperties(0)['name'].decode(),\n"
         "                  'synchronized': True}))\n"
     ) % GV_SQUARES_1024
-    GV_SMOKE_RMM_CUVS = (
+    GV_PRELOAD_NVIDIA = (
+        "import ctypes, importlib.metadata as md\n"
+        "from pathlib import Path\n"
+        "for names, prefixes in ((('nvidia-nvjitlink', 'nvidia-nvjitlink-cu13'), ('libnvJitLink.so.',)), (('nvidia-cublas', 'nvidia-cublas-cu13'), ('libcublasLt.so.', 'libcublas.so.')),\n"
+        "                        (('nvidia-cusparse', 'nvidia-cusparse-cu13'), ('libcusparse.so.',)), (('nvidia-cusolver', 'nvidia-cusolver-cu13'), ('libcusolver.so.',)),\n"
+        "                        (('nvidia-curand', 'nvidia-curand-cu13'), ('libcurand.so.',)), (('nvidia-nccl-cu13',), ('libnccl.so.',))):\n"
+        "    files = None\n"
+        "    for n in names:\n"
+        "        try:\n"
+        "            files = md.files(n)\n"
+        "        except md.PackageNotFoundError:\n"
+        "            files = None\n"
+        "        if files:\n"
+        "            break\n"
+        "    for prefix in prefixes if files else ():\n"
+        "        m = next((Path(str(f.locate())) for f in files if f.name.startswith(prefix) and Path(str(f.locate())).is_file()), None)\n"
+        "        if m is not None:\n"
+        "            try:\n"
+        "                ctypes.CDLL(str(m), ctypes.RTLD_GLOBAL)\n"
+        "            except OSError:\n"
+        "                pass\n"
+    )
+    GV_SMOKE_RMM_CUVS = GV_PRELOAD_NVIDIA + (
         "import json, sys\n"
         "try:\n"
         "    import cupy as c, numpy as np, rmm\n"
         "    from rmm import pylibrmm\n"
         "    from cuvs.neighbors import brute_force as bf\n"
         "except ImportError as e:\n"
-        "    print(json.dumps({'status': 'NOT_RUN', 'reason': 'import failed: ' + type(e).__name__})); sys.exit(0)\n"
+        "    print(json.dumps({'status': 'NOT_RUN', 'reason': ('import failed: ' + type(e).__name__ + ': ' + str(e))[:300]})); sys.exit(0)\n"
         "buf = pylibrmm.device_buffer.DeviceBuffer(size=1 << 20); n = buf.size; del buf\n"
         "x = c.asarray([[0., 0.], [0., 1.], [9., 9.], [9., 8.]], dtype=c.float32)\n"
         "idx = bf.build(x, metric='sqeuclidean'); d, nb = bf.search(idx, x, 1); c.cuda.runtime.deviceSynchronize()\n"

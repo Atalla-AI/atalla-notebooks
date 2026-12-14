@@ -117,7 +117,7 @@
     },
     {
       "file": "09-data-profiling-and-quality.py",
-      "sha256": "666a1880f96ad4d77d885b2b914c134e208484391fc95b4e28b8db822f77e668",
+      "sha256": "9f8e9348e9d4a1caf55f0fef34e0be34dd0b5bb096a9cecbd6c89e70bec55236",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -129,7 +129,7 @@
     },
     {
       "file": "10-deduplication-and-privacy.py",
-      "sha256": "cb59d41198ffe3ec6045e4d7e9f839d727b8498e1646f7d69dc361da5eb6585c",
+      "sha256": "47476e08bc606d05c27cdf5b57dc255416290990d6b7521f63c56bdc77d42170",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -141,7 +141,7 @@
     },
     {
       "file": "11-embedding-similarity-and-cuvs.py",
-      "sha256": "c1dfd2cb67dd79b52301a46fe5ba4a5ae08863e7ab85bb93f5ffab3df831e3f7",
+      "sha256": "29c6d8a9222ac582f480453062d5f4ffbfd1a517c1d47b95c52ba3b02647d89c",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -153,7 +153,7 @@
     },
     {
       "file": "12-ai-training-dataset-preparation.py",
-      "sha256": "6953d8c6b2b90b83ec48234d399f61bcb6705c403aabba7590edfb29a9647ddf",
+      "sha256": "f38c3723d70659fac49b8e063ea1cb702b8f5dcf41a3f18981d45f49a601cfa6",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -165,7 +165,7 @@
     },
     {
       "file": "13-atalla-sdk-end-to-end.py",
-      "sha256": "5717da38c8a28ca00fa3681da7719871ca23f4d0e036e6307c46e7c4c2131a99",
+      "sha256": "e70329f87adc561d4385e2cad02a126742053f9c3414e816d674b65d6d14e40c",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -177,7 +177,7 @@
     },
     {
       "file": "14-firebase-artifact-integration.py",
-      "sha256": "d0b657bc79302b65bb41c72b7fd57edf7a8961c55162e6897b489ab5908c0e10",
+      "sha256": "3db9377d689dab4cebca9a4e7b347caf458aeda9f0b24ecf73853090133079ec",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -189,7 +189,7 @@
     },
     {
       "file": "15-release-evidence-export.py",
-      "sha256": "8c6f6b966d9974bdb43eeb9ec9469a34ac76feb2f1e70eceba0eae8df7ece204",
+      "sha256": "7a659e8adc2394465c3cfb1abfb7ace489c3e45805328163aeae25bd3b391524",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -201,7 +201,7 @@
     },
     {
       "file": "16-rapids-preflight.py",
-      "sha256": "d0e16d0590806833cd222ada389b88f557b47e1e221aa80d3f9479c1ff2d930c",
+      "sha256": "9da8978c5513c9cbff3c0299b2d2878d0db212e162e2e75e9e776ed12ed8929d",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -213,7 +213,7 @@
     },
     {
       "file": "17-duckdb-marimo-sql.py",
-      "sha256": "9b6aa931c3f31b68841310691d86f62f87947b909d75e1db939e34029e2b0f06",
+      "sha256": "06f6cbc6b05e2bfe4efe8796db9cfcc98b6aa5d5e9c14bb57ee620d11b451606",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -225,7 +225,7 @@
     },
     {
       "file": "18-gpu-benchmark.py",
-      "sha256": "ca963d17a91497bbf5971b4d625b809218548b26ee03169cea9de8a04e2ed86c",
+      "sha256": "73e7d3a2e4be15eeb0e0b478ea6dc012226358202742d17f980046a5b735b929",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -237,7 +237,7 @@
     },
     {
       "file": "19-sm120-same-binary.py",
-      "sha256": "28d6931eb542667291ff266b2cb26a799528df319b4d00ed8f525f876b8beee3",
+      "sha256": "ec3c59e0679b14d848c034b15c45a0a708b59be016e0c1e0c99abca29882f904",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -249,7 +249,7 @@
     },
     {
       "file": "20-molab-environment-inventory.py",
-      "sha256": "283534332bfd4a12e75da5c122719edd882416fd5051750aef243136a3d6a3d1",
+      "sha256": "8263761fdf5988a1c22de09cea57945dcd29428d170d7e16c16d7c352283c74f",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -261,7 +261,7 @@
     },
     {
       "file": "21-molab-dependency-plan.py",
-      "sha256": "9a2439a778e52a605a672142758d440cee8b9522e2a49797c78fcaad5819c50b",
+      "sha256": "5f3687edaee14335962610dfbe29efb07e1a6d7de6cb1fde30b0a56ad6dd28ad",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -272,8 +272,32 @@
       "remaining_validation": "none beyond CI"
     },
     {
+      "file": "23-molab-native-cupy-gpu-validation.py",
+      "sha256": "f83db846834d621aaa41096fb177e822839eca4000588dfaf08734680abdd7ba",
+      "format": "marimo-app",
+      "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu+gpu-opt-in",
+      "expected_status": "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL",
+      "notes": "never run on a GPU yet; fresh canonical plan, guarded CuPy install, CPU-referenced Atalla dedupe/Jaccard",
+      "sdk_pin": "ccde6fac37b7db810cdaf9bf3c592b69c679e921",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
+      "file": "24-molab-native-cuvs-gpu-validation.py",
+      "sha256": "f9b514fa744301a6af3ef04b0b0b9c6c145d9e316fcbbea054fa13e179da9c48",
+      "format": "marimo-app",
+      "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu+gpu-opt-in",
+      "expected_status": "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL",
+      "notes": "never run on a GPU yet; fresh canonical plan, guarded cuVS install, exact-reference top-k",
+      "sdk_pin": "ccde6fac37b7db810cdaf9bf3c592b69c679e921",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
       "file": "22-molab-compatibility-drift.py",
-      "sha256": "4b6d16806b35f6b9505744e9a5c93230ce36d015d60b703866082121968bbf09",
+      "sha256": "2ea3217f9f59203a3defd5f3d9ab21f3614b419a6e1ff82adba612bbce142fdb",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -285,7 +309,7 @@
     },
     {
       "file": "paste/20-molab-environment-inventory.py",
-      "sha256": "020445254ae040e9d3559e57d667996c3027413d826a4292dc5d97b85e9f6c0e",
+      "sha256": "204f4ad578a1722803652b1a1d63e5fd998229b8543b895d2169ed06867acb62",
       "format": "cell-paste-script",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -296,7 +320,7 @@
     },
     {
       "file": "paste/21-molab-dependency-plan.py",
-      "sha256": "ac3e62b88c6262c515d7e6cb0e69fd04010e0dc833dbaa40b072e831d30f2f5d",
+      "sha256": "afb05d63957c2520127e7983f266f8a1604d7d4f8b5a7511b8ce119277f1d008",
       "format": "cell-paste-script",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,
@@ -307,7 +331,29 @@
     },
     {
       "file": "paste/22-molab-compatibility-drift.py",
-      "sha256": "108bc63021b87cb0195fe16efba5c8cba21c5aaa2dcc6462f14194ada3e52f32",
+      "sha256": "d45e4e13117896aa6b81968f3aecac6b24fbfeecc53d7187a2fd24aac8934043",
+      "format": "cell-paste-script",
+      "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "notes": "ordinary '# %%' cells of the same notebook; no main function, guard or app.run",
+      "sdk_pin": "ccde6fac37b7db810cdaf9bf3c592b69c679e921",
+      "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "paste/23-molab-native-cupy-gpu-validation.py",
+      "sha256": "483a5dc242d125daa19aaefe2f4244354abe89bc9ec2a1ecd71d034479890a2a",
+      "format": "cell-paste-script",
+      "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "notes": "ordinary '# %%' cells of the same notebook; no main function, guard or app.run",
+      "sdk_pin": "ccde6fac37b7db810cdaf9bf3c592b69c679e921",
+      "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "paste/24-molab-native-cuvs-gpu-validation.py",
+      "sha256": "2b61a3280ccc432b6e87b8baa74415d71708adfc02bf77943f8cef79ed317b76",
       "format": "cell-paste-script",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,

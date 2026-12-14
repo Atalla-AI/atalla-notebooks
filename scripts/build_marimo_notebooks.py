@@ -32,8 +32,10 @@ NAMES = [
     "13-atalla-sdk-end-to-end", "14-firebase-artifact-integration",
     "15-release-evidence-export", "16-rapids-preflight", "17-duckdb-marimo-sql", "18-gpu-benchmark", "19-sm120-same-binary",
     "20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift",
+    "23-molab-native-cupy-gpu-validation", "24-molab-native-cuvs-gpu-validation",
 ]
-PASTE_NAMES = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift"]  # ordinary cell scripts
+PASTE_NAMES = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift",
+               "23-molab-native-cupy-gpu-validation", "24-molab-native-cuvs-gpu-validation"]  # ordinary cell scripts
 PASTE_DIR = ROOT / "paste"
 RAPIDS_NOTE = """\
 
@@ -269,10 +271,18 @@ def release_prelude() -> str:
     return text.strip("\n") + "\n"
 
 
+GPU_VALIDATION = {"23-molab-native-cupy-gpu-validation", "24-molab-native-cuvs-gpu-validation"}  # share notebook_src/gpu_validation.py
+
+
 def full_prelude(name: str) -> str:
     pins = json.loads((SRC / "pins.json").read_text())
     base = (SRC / "prelude.py").read_text().replace("@@SDK_PIN@@", pins["SDK_PIN"])
-    return base if name in NO_RELEASE_BOOTSTRAP else base.rstrip("\n") + "\n\n\n" + release_prelude()
+    if name in NO_RELEASE_BOOTSTRAP:
+        return base
+    full = base.rstrip("\n") + "\n\n\n" + release_prelude()
+    if name in GPU_VALIDATION:
+        full += "\n\n\n" + (SRC / "gpu_validation.py").read_text().rstrip("\n")
+    return full
 
 
 def split_body(name: str) -> tuple[str, str]:
@@ -398,7 +408,12 @@ def render(name: str) -> str:
         cut = ("\n" + body).index(marker)
         cells["setup"], cells["body"] = body[:max(cut - 1, 0)].rstrip("\n") + "\n", body[max(cut, 0):].lstrip("\n") if cut else body
     if name in NATIVE_TIERS:
-        cells["bootstrap"] = (SRC / "native_deps.py").read_text().replace("@@DEPS_TIERS@@", repr(NATIVE_TIERS[name]))
+        # The canonical dependency step needs the SDK, so it runs inside the body cell directly after the release-verified SDK step.
+        canonical = (SRC / "native_deps_canonical.py").read_text().replace("@@DEPS_TIERS@@", repr(NATIVE_TIERS[name]))
+        head, sep, tail = cells["body"].partition("\n")
+        if not head.startswith("atalla = require_sdk("):
+            raise SystemExit(f"{name}: the body must start with the SDK step")
+        cells["body"] = head + "\n\n" + canonical.rstrip("\n") + "\n\n" + tail
     elif gpu:
         cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
     if stage_file:

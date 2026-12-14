@@ -201,23 +201,56 @@ def gpu_info() -> dict:
             "memory": memory}
 
 
-def own_source_normalized_sha256():
-    """Hash of the notebook's executable code that survives marimo's export formatting (wrapped signatures, decorators, empty cells).
-
-    Found necessary on 2026-12-13: the file exported from molab is formatted differently from the committed app although every cell body is
-    identical. Comparing normalized cell bodies shows that without claiming byte identity. ``None`` when the source file is not readable."""
-    try:
-        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-    except (NameError, OSError, SyntaxError, UnicodeDecodeError):
-        return None
+def source_normalized_v1(tree) -> str:
+    """Historical normalization (v1): only ``@app.cell`` bodies. Kept so earlier evidence can still be compared; it ignores ``@app.function``."""
     cells = []
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and any(ast.unparse(d).startswith("app.cell") for d in node.decorator_list):
             code = "\n".join(ast.unparse(item) for item in node.body if not isinstance(item, ast.Return))
             if code.strip():
                 cells.append(code)
-    text = "\n#-- cell --\n".join(cells) if cells else ast.unparse(tree)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(("\n#-- cell --\n".join(cells) if cells else ast.unparse(tree)).encode("utf-8")).hexdigest()
+
+
+def _decorator_text(node) -> str:
+    """Decorator semantics that survive an export: name and arguments, except marimo's presentation-only ``hide_code``."""
+    parts = []
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Call):
+            kept = [ast.unparse(k) for k in decorator.keywords if k.arg != "hide_code"]
+            arguments = [ast.unparse(a) for a in decorator.args] + kept
+            parts.append(ast.unparse(decorator.func) + ("(" + ",".join(arguments) + ")" if arguments else ""))
+        else:
+            parts.append(ast.unparse(decorator))
+    return "@" + " @".join(parts) if parts else ""
+
+
+def source_normalized_v2(tree) -> str:
+    """Versioned semantic hash of ALL executable code (``atalla.source-normalization/2``).
+
+    Covers every top-level statement: ``@app.cell`` bodies (without marimo's generated signature and return list), ``@app.function`` and other
+    functions in full (signature, decorators, body), classes, assignments (configuration) and imports. Docstring-only statements are ignored.
+    Formatting, comments and ``hide_code`` do not change it; any change to executable code does. It is NOT byte identity."""
+    parts = []
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant) and isinstance(node.value.value, str):
+            continue
+        if isinstance(node, ast.FunctionDef) and any(ast.unparse(d).split("(")[0] == "app.cell" for d in node.decorator_list):
+            body = "\n".join(ast.unparse(item) for item in node.body if not isinstance(item, ast.Return))
+            if body.strip():
+                parts.append("cell:" + _decorator_text(node) + "\n" + body)
+            continue
+        parts.append("stmt:" + (_decorator_text(node) + "\n" if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) else "") + ast.unparse(node))
+    return hashlib.sha256("\n#-- unit --\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def own_source_normalized_sha256(version: int = 2):
+    """Normalized semantic hash of this notebook's source file (see ``source_normalized_v2``); ``None`` when the source is not readable."""
+    try:
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    except (NameError, OSError, SyntaxError, UnicodeDecodeError):
+        return None
+    return source_normalized_v1(tree) if version == 1 else source_normalized_v2(tree)
 
 
 def own_source_sha256():
@@ -236,7 +269,9 @@ class Evidence:
         self.data = {
             "schema": EVIDENCE_SCHEMA, "notebook": notebook, "scope": scope,
             "started_utc": utc_now(), "ended_utc": None, "environment": environment_info(),
-            "notebook_source_sha256": own_source_sha256(), "notebook_source_normalized_sha256": own_source_normalized_sha256(), "sdk": None,
+            "notebook_source_sha256": own_source_sha256(), "notebook_source_normalized_sha256": own_source_normalized_sha256(),
+            "notebook_source_normalization": "atalla.source-normalization/2", "notebook_source_normalized_v1_sha256": own_source_normalized_sha256(1),
+            "notebook_source_scope": "exact exported bytes are notebook_source_sha256; the normalized hashes ignore formatting only", "sdk": None,
             "backend": {"requested": "cpu", "actual": "cpu"}, "gpu": False, "status": "NOT_RUN",
             "checks": [], "skipped": [], "artifacts": [], "inputs": [], "errors": [], "notes": [],
             "limits": [], "extra": {},

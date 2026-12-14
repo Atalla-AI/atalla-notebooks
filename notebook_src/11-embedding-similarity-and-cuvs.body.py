@@ -37,7 +37,7 @@ try:
     import numpy as np
 except ImportError:  # the NumPy reference is part of this notebook's contract
     np = None
-    ev.skip("numpy reference", "NumPy is not installed; install it (pip --target) to run the NumPy reference")
+    ev.skip("numpy reference", "NumPy is not installed; NumPy ships with molab; the NumPy reference is skipped here")
 
 # %% [markdown]
 # ## References

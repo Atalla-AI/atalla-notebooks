@@ -46,9 +46,11 @@ PLAIN = {
     "19-sm120-same-binary": ("cpu", "NOT_RUN without 06/07 evidence", "compares library hashes of supplied 06/07 evidence; builds nothing"),
     "20-molab-environment-inventory": ("cpu", "PASS expected (inventory only; not GPU evidence)", "stdlib-only snapshot of installed packages with Requires-Dist, three fingerprints, GPU facts; works before the SDK is installed"),
     "21-molab-dependency-plan": ("cpu", "PASS expected (plans only; ACCEPT is not GPU validation)", "pip dry-run plans per profile verified by atalla.compatibility; installs nothing"),
+    "23-molab-native-cupy-gpu-validation": ("cpu+gpu-opt-in", "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL", "never run on a GPU yet; fresh canonical plan, guarded CuPy install, CPU-referenced Atalla dedupe/Jaccard"),
+    "24-molab-native-cuvs-gpu-validation": ("cpu+gpu-opt-in", "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL", "never run on a GPU yet; fresh canonical plan, guarded cuVS install, exact-reference top-k"),
     "22-molab-compatibility-drift": ("cpu", "PASS expected (self-test synthetic; comparison needs your snapshots)", "snapshot drift incl. metadata changes at unchanged versions; re-evaluates saved plans"),
 }
-PASTE = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift"]
+PASTE = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift", "23-molab-native-cupy-gpu-validation", "24-molab-native-cuvs-gpu-validation"]
 
 
 def sha(path: Path) -> str:

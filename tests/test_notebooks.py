@@ -54,8 +54,8 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 
 # --- layout and immutability --------------------------------------------------------------------
-def test_exactly_twenty_three_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(23)]
+def test_exactly_twenty_five_numbered_notebooks():
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(25)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
@@ -70,7 +70,7 @@ def test_manifest_matches_current_marimo_notebooks():
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
     pasted = [n for n in MANIFEST["notebooks"] if n["format"] == "cell-paste-script"]
-    assert len(MANIFEST["notebooks"]) - len(pasted) == 23 and len(pasted) == 3
+    assert len(MANIFEST["notebooks"]) - len(pasted) == 25 and len(pasted) == 5
     for entry in pasted:
         assert sha(ROOT / entry["file"]) == entry["sha256"], "run scripts/update_manifest.py"
 
@@ -125,12 +125,13 @@ def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
     for statement in [l for l in REFERENCE.split("RAPIDS_PACKAGES = [")[0].splitlines() if l.strip()]:
         assert statement in imports_src.replace("\n    ", "\n"), statement  # founder's imports, verbatim
     has_bootstrap = any("def rapids_bootstrap" in s for s in sources)
-    has_native = any("def deps_plan" in s for s in sources)
+    has_native = any("def deps_block" in s and "plan_profile" in s for s in sources)
     assert has_bootstrap == (path.stem == "09-data-profiling-and-quality"), "only 09 keeps the isolated-environment first cell"
     assert has_native == (path.stem in NATIVE_TIERS), "10-13, 16 and 18 carry the molab-native dependency cell"
     assert not (has_bootstrap and has_native)
     split = "_read_evidence_zip" in text  # notebooks that call require_sdk get a setup cell and an always-available download cell
-    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 6 if path.stem == "17-duckdb-marimo-sql" else 5) + (2 if split else 0)  # 17 has the marimo SQL preview cell
+    native_has_no_bootstrap_cell = 1 if path.stem in NATIVE_TIERS else 0  # the canonical dependency step lives in the body cell, after the SDK step
+    assert len(cells) == GPU_NOTEBOOKS.get(path.stem, 6 if path.stem == "17-duckdb-marimo-sql" else 5) + (2 if split else 0) - native_has_no_bootstrap_cell  # 17 has the marimo SQL preview cell
     if split:
         early = next(c for c in cells if "_read_evidence_zip" in (ast.get_source_segment(text, c) or ""))
         assert sorted(a.arg for a in early.args.args) == ["NOTEBOOK", "OUT", "mo"], "the early download must depend only on the setup cell"
@@ -138,16 +139,16 @@ def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
         assert "atalla = require_sdk(" not in setup, "the SDK step must not be in the setup cell"
         body = next(s for s in sources if s.lstrip().split("\n", 1)[1].lstrip().startswith("atalla = require_sdk("))
     if has_native:
-        boot = sources[2]
-        assert "def deps_plan" in boot and "NotebookExit" in sources[3]
+        boot = next(src for src in sources if "def deps_block" in src)
+        assert "atalla = require_sdk(" in boot and boot.index("atalla = require_sdk(") < boot.index("def deps_block"), "the dependency step runs after the SDK is verified"
         code_only = "\n".join(line.split(" # ")[0] for line in boot.splitlines() if not line.strip().startswith("#"))
-        for forbidden in ("venv", "virtualenv", "uv ", "--target", "PYTHONPATH", "LD_LIBRARY_PATH", "ctypes", "dlopen", "def main", "__main__"):
+        for forbidden in ("venv", "virtualenv", "uv ", "--target", "PYTHONPATH", "LD_LIBRARY_PATH", "ctypes", "dlopen", "def main", "__main__", "pip install", "deps_plan(", "deps_hashed_lines"):
             assert forbidden not in code_only, forbidden
-        for required in ("--no-deps", "--require-hashes", "--only-binary=:all:", "ATALLA_ENABLE_GPU", "pip check", "DEPENDENCY_BLOCKED", "cupy-cuda13x", "cuvs-cu13"):
+        for required in ("plan_profile", "executor.install", "ATALLA_ENABLE_GPU", "ATALLA_ALLOW_GPU_INSTALL", "DEPENDENCY_BLOCKED", "molab-native-cupy", "molab-native-cuvs"):
             assert required in boot, required
         for tier in NATIVE_TIERS[path.stem]:
             assert repr(tier) in boot
-        assert "cudf-cu13" not in boot.split("DEPS_TIER_PACKAGES")[1].split("}")[0]  # cuDF is not an installable tier here
+        assert "cudf-cu13" not in boot.split("DEPS_PROBES")[0] and "def deps_plan" not in boot  # no cuDF tier, no second policy engine
     elif has_bootstrap:
         assert "def rapids_bootstrap" in sources[2] and "NotebookExit" in sources[3]  # bootstrap precedes every other cell
         boot = sources[2]
@@ -389,7 +390,7 @@ def test_install_requires_a_full_commit_sha(tmp_path, ref, sdk_visible):
     if sdk_visible and not (HAVE_SDK or REQUIRE_SDK):
         pytest.skip("atalla-ai is not importable in this interpreter")
     done = run_isolated("09-data-profiling-and-quality", tmp_path, REAL_PATHS if sdk_visible else "",
-                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": ref})
+                        extra_env={"ATALLA_ALLOW_INSTALL": "1", "ATALLA_SDK_REF": ref, "ATALLA_DEVELOPER_MODE": "1"})
     assert done.returncode == 2 and "40-character" in done.stdout, done.stdout + done.stderr
     assert blocked_evidence("09-data-profiling-and-quality", tmp_path)["errors"][0]["code"] == "SDK_REF_INVALID"
     assert not (tmp_path / "out" / "_sdk").exists()

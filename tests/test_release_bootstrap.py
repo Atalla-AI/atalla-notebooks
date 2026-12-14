@@ -274,10 +274,27 @@ def test_developer_mode_keeps_the_strict_vcs_path(release, monkeypatch):
     namespace, tmp_path, pin = release
     pin(make_wheel(tmp_path / "served"))
     monkeypatch.setenv("ATALLA_SDK_REF", "main")
+    monkeypatch.setenv("ATALLA_DEVELOPER_MODE", "1")
     ev, out = fresh_evidence(namespace, tmp_path)
     with pytest.raises(SystemExit):
         namespace["require_sdk"](ev, out, True)
     assert blocked(ev)["code"] == "SDK_REF_INVALID"
+
+
+def test_overrides_without_developer_mode_fail_closed_with_an_action(release, monkeypatch):
+    namespace, tmp_path, pin = release
+    pin(make_wheel(tmp_path / "served"))
+    namespace["run_command"] = lambda *a, **k: pytest.fail("nothing may run for a rejected override")
+    namespace["rel_fetch_bytes"] = lambda *a, **k: pytest.fail("nothing may be downloaded for a rejected override")
+    for variable, value, code in (("ATALLA_SDK_REF", "a" * 40, "SDK_OVERRIDE_REJECTED"), ("ATALLA_STRICT_PROVENANCE", "1", "SDK_OVERRIDE_REJECTED"),
+                                  ("ATALLA_EXPECTED_SDK_COMMIT", "b" * 40, "SDK_OVERRIDE_INCOMPATIBLE")):
+        monkeypatch.setenv(variable, value)
+        ev, out = fresh_evidence(namespace, tmp_path / variable)
+        with pytest.raises(SystemExit):
+            namespace["require_sdk"](ev, out, True)
+        error = blocked(ev)
+        assert error["code"] == code and "Unset" in error["next_action"] and error["install_attempted"] is False and ev.archive_path.is_file()
+        monkeypatch.delenv(variable)
 
 
 def test_notebook_20_has_no_release_bootstrap_and_needs_no_packaging():
@@ -295,3 +312,50 @@ def test_inlined_verifier_is_the_sdk_file_with_only_prefixes_and_no_main():
     if importlib.util.find_spec("atalla") and importlib.util.find_spec("atalla.compatibility.release"):
         installed = Path(importlib.util.find_spec("atalla.compatibility.release").origin).read_text()
         assert installed == original, "notebook_src/release_verifier.py must be the SDK's release.py byte for byte"
+
+
+# ---- source identity (atalla.source-normalization/2) --------------------------------------------------------------------------------------
+def _identity(source):
+    import ast
+
+    namespace = {"__name__": "prelude_under_test"}
+    exec(compile(generator.full_prelude("21-molab-dependency-plan"), "p", "exec"), namespace)
+    tree = ast.parse(source)
+    return namespace["source_normalized_v2"](tree), namespace["source_normalized_v1"](tree)
+
+
+APP = '''import marimo
+app = marimo.App(width="medium")
+
+@app.cell(hide_code=True)
+def _(mo):
+    x = 1
+    return (x,)
+
+@app.function
+def execute_repair(value):
+    return value + 1
+
+OPTION = "a"
+'''
+
+
+def test_reformatting_and_hide_code_do_not_change_the_normalized_identity():
+    reformatted = APP.replace("(hide_code=True)", "").replace("return (x,)", "return x,").replace("def _(mo):", "def _(\n    mo,\n    extra,\n):")
+    reformatted = reformatted.replace("x = 1", "x = 1  # a comment")
+    assert _identity(APP)[0] == _identity(reformatted)[0]
+
+
+def test_changing_an_app_function_or_configuration_changes_it_but_not_the_v1_hash():
+    base_v2, base_v1 = _identity(APP)
+    changed_function_v2, changed_function_v1 = _identity(APP.replace("value + 1", "value + 2"))
+    assert changed_function_v2 != base_v2 and changed_function_v1 == base_v1, "v1 never saw @app.function; v2 must"
+    assert _identity(APP.replace('OPTION = "a"', 'OPTION = "b"'))[0] != base_v2
+    assert _identity(APP.replace("@app.function\n", "@app.function(hide_code=False, extra=1)\n"))[0] != base_v2
+    assert _identity(APP.replace("x = 1", "x = 2"))[0] != base_v2
+
+
+def test_missing_source_gives_none_not_a_made_up_hash():
+    namespace = {"__name__": "prelude_under_test", "__file__": "/nonexistent/nb.py"}
+    exec(compile(generator.full_prelude("21-molab-dependency-plan"), "p", "exec"), namespace)
+    assert namespace["own_source_normalized_sha256"]() is None and namespace["own_source_normalized_sha256"](1) is None

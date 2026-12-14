@@ -111,14 +111,24 @@ def require_sdk(ev: "Evidence", output_root: Path, allow_install=None):
     nothing is installed and the result says exactly what to do next. A developer who sets ``ATALLA_SDK_REF`` or ``ATALLA_STRICT_PROVENANCE=1`` gets
     the older strict VCS-commit verification instead.
     """
-    if "ATALLA_SDK_REF" in os.environ or os.environ.get("ATALLA_STRICT_PROVENANCE") == "1":
-        return require_sdk_vcs(ev, output_root)
-    allowed = bool(allow_install) or os.environ.get("ATALLA_ALLOW_INSTALL") == "1"
     descriptor = RELEASE_PIN["descriptor"]
-    identity, install = sdk_release_identity(), None
+    override = "ATALLA_SDK_REF" in os.environ or os.environ.get("ATALLA_STRICT_PROVENANCE") == "1"
+    if override and os.environ.get("ATALLA_DEVELOPER_MODE") == "1":
+        return require_sdk_vcs(ev, output_root)  # developer/CI only: strict VCS-commit verification, never part of a molab run
+    expected = os.environ.get("ATALLA_EXPECTED_SDK_COMMIT")
+    allowed = bool(allow_install) or os.environ.get("ATALLA_ALLOW_INSTALL") == "1"
+    install = None
+    if override:
+        identity = _blocked("SDK_OVERRIDE_REJECTED", "ATALLA_SDK_REF / ATALLA_STRICT_PROVENANCE select the developer VCS mode, which a molab run does not use",
+                            "Unset ATALLA_SDK_REF and ATALLA_STRICT_PROVENANCE and run again. Nothing was installed or changed.", expected_commit=descriptor["commit"], mode="release-wheel")
+    elif expected and expected.strip().lower() != descriptor["commit"]:
+        identity = _blocked("SDK_OVERRIDE_INCOMPATIBLE", "ATALLA_EXPECTED_SDK_COMMIT names a different commit than this notebook set's pinned release",
+                            "Unset ATALLA_EXPECTED_SDK_COMMIT, or use the notebook set that pins that commit. Nothing was installed or changed.", expected_commit=descriptor["commit"], mode="release-wheel")
+    else:
+        identity = sdk_release_identity()
     if not identity["ok"]:
         stale = "atalla" in sys.modules
-        if identity["code"] in ("PACKAGING_MISSING", "RELEASE_DESCRIPTOR_INVALID"):
+        if identity["code"] in ("PACKAGING_MISSING", "RELEASE_DESCRIPTOR_INVALID", "SDK_OVERRIDE_REJECTED", "SDK_OVERRIDE_INCOMPATIBLE"):
             pass  # cannot verify anything: never install
         elif identity["code"] == "SDK_NOT_INSTALLED":
             if not allowed:
@@ -155,6 +165,9 @@ def require_sdk(ev: "Evidence", output_root: Path, allow_install=None):
     ev.set_sdk(keep | {"verified": identity["ok"], "release_verified": bool(identity["ok"]), "install_attempted": bool(install and install["attempted"])})
     ev.data["extra"]["sdk_release"] = rel_provenance_record(descriptor, None, identity["ok"], identity.get("checked"), (install or {}).get("requirements"),
                                                             install)
+    ev.data["extra"]["sdk_release"]["wheel_download"] = ({"status": "DONE" if install and install.get("ok") else "FAILED", "reason": None} if install and install.get("attempted")
+                                                         else {"status": "NOT_RUN", "reason": "an installed artifact was verified (or no install was requested); no wheel was downloaded"})
+    ev.data["extra"]["sdk_release"]["installed_artifact_verified"] = bool(identity["ok"])
     if module is not None:
         return module
     ev.data["errors"].append({"where": "sdk-bootstrap", "type": "DependencyBlocked", "code": identity["code"], "message": sanitize(identity["problem"] or "unknown"),

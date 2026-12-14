@@ -315,7 +315,7 @@ def md_literal(text: str) -> str:
 # --- rendering ---------------------------------------------------------------------------------------
 GPU_NOTEBOOKS = {"09-data-profiling-and-quality", "10-deduplication-and-privacy", "11-embedding-similarity-and-cuvs",
                  "12-ai-training-dataset-preparation", "13-atalla-sdk-end-to-end", "16-rapids-preflight", "18-gpu-benchmark"}  # these carry the RAPIDS first cell
-NATIVE_TIERS = {"10-deduplication-and-privacy": ("cupy",), "11-embedding-similarity-and-cuvs": ("cupy", "cuvs"),
+NATIVE_TIERS = {"09-data-profiling-and-quality": ("cupy",), "10-deduplication-and-privacy": ("cupy",), "11-embedding-similarity-and-cuvs": ("cupy", "cuvs"),
                 "12-ai-training-dataset-preparation": ("cupy",), "13-atalla-sdk-end-to-end": ("cupy",),
                 "16-rapids-preflight": ("cupy", "cuvs"), "18-gpu-benchmark": ("cupy",)}  # molab-native dependency cell (no venv)
 GPU_STAGE = {"09-data-profiling-and-quality": "gpu_stage_09.py", "10-deduplication-and-privacy": "gpu_stage_10.py",
@@ -415,14 +415,9 @@ def render(name: str) -> str:
             raise SystemExit(f"{name}: the body must start with the SDK step")
         cells["body"] = head + "\n\n" + canonical.rstrip("\n") + "\n\n" + tail
     elif gpu:
-        cells["bootstrap"] = (SRC / "rapids_bootstrap.py").read_text()
+        raise SystemExit(f"{name}: a GPU notebook needs a NATIVE_TIERS entry; the isolated-environment bootstrap is retired")
     if stage_file:
         stage = (SRC / stage_file).read_text()
-        if "@@GPU_CHILD@@" in stage:
-            child = (SRC / "gpu_stage_09_child.py").read_text()
-            if "'''" in child:
-                raise SystemExit("gpu child contains a triple quote")
-            stage = stage.replace('"@@GPU_CHILD@@"', "r'''" + child + "'''")
         stage = (SRC / "gpu_stage_common.py").read_text() + "\n\n" + stage
         cells["stage"] = stage
     if name in SQL_PREVIEW:

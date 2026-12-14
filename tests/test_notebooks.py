@@ -92,7 +92,7 @@ def test_legacy_format_discrepancy_is_documented():
 
 # --- marimo contract for 09-15 ---------------------------------------------------------------
 REFERENCE = (ROOT / "notebook_src" / "rapids_first_cell_reference.py").read_text()
-NATIVE_TIERS = {"10-deduplication-and-privacy": ("cupy",), "11-embedding-similarity-and-cuvs": ("cupy", "cuvs"), "12-ai-training-dataset-preparation": ("cupy",),
+NATIVE_TIERS = {"09-data-profiling-and-quality": ("cupy",), "10-deduplication-and-privacy": ("cupy",), "11-embedding-similarity-and-cuvs": ("cupy", "cuvs"), "12-ai-training-dataset-preparation": ("cupy",),
                 "13-atalla-sdk-end-to-end": ("cupy",), "16-rapids-preflight": ("cupy", "cuvs"), "18-gpu-benchmark": ("cupy",)}
 GPU_NOTEBOOKS = {"09-data-profiling-and-quality": 7, "10-deduplication-and-privacy": 7, "11-embedding-similarity-and-cuvs": 7,
                  "12-ai-training-dataset-preparation": 7, "13-atalla-sdk-end-to-end": 6, "16-rapids-preflight": 7, "18-gpu-benchmark": 7}  # name -> number of cells
@@ -126,8 +126,8 @@ def test_marimo_notebook_layout_and_gpu_first_cell_wiring(path):
         assert statement in imports_src.replace("\n    ", "\n"), statement  # founder's imports, verbatim
     has_bootstrap = any("def rapids_bootstrap" in s for s in sources)
     has_native = any("def deps_block" in s and "plan_profile" in s for s in sources)
-    assert has_bootstrap == (path.stem == "09-data-profiling-and-quality"), "only 09 keeps the isolated-environment first cell"
-    assert has_native == (path.stem in NATIVE_TIERS), "10-13, 16 and 18 carry the molab-native dependency cell"
+    assert not has_bootstrap, "no notebook keeps the retired isolated-environment first cell (09 migrated 2026-12-15)"
+    assert has_native == (path.stem in NATIVE_TIERS), "09-13, 16 and 18 carry the molab-native dependency cell"
     assert not (has_bootstrap and has_native)
     split = "_read_evidence_zip" in text  # notebooks that call require_sdk get a setup cell and an always-available download cell
     native_has_no_bootstrap_cell = 1 if path.stem in NATIVE_TIERS else 0  # the canonical dependency step lives in the body cell, after the SDK step

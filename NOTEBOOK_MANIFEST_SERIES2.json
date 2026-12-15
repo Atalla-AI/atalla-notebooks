@@ -2,7 +2,7 @@
   "schema": "atalla.notebook-manifest-series2/1",
   "note": "Notebooks 25-35. Separate from NOTEBOOK_MANIFEST.json (00-24).",
   "prelude2_sha256": "652914eabc16b8f495ad39ce71eaf599690d1b7efa35fe5072433d2bb1cc1ee2",
-  "inference_worker_sha256": "915d04d68d2a07bb89eade58082be60c8183e02dea97a714eb3cb5a0957200da",
+  "inference_worker_sha256": "b3aaee4f974208f808e7ce7ed0946011e500b9597749b7403d75d5f12acbb3ee",
   "notebooks": [
     {
       "name": "25-live-environment-inventory",
@@ -67,8 +67,8 @@
     {
       "name": "35-installed-sdk-qualification",
       "source_sha256": "07dbb0695a266d8e545e4ee0df8c4d691cdab91edba67e208dd45d5928750d80",
-      "paste_sha256": "a0425ffec88c19ab4e8828441db0029ee8502fd4f5cf3e42f971cc58dded136d",
-      "app_sha256": "5ed3c744431fba519dbd27577038732f19ab4115acbac179a5c434af261977b5"
+      "paste_sha256": "ce344a2198f9c6f8672902532bdc3334d4ed47aa016ba9cab36641b7f8dc86f0",
+      "app_sha256": "86331bcc6599f272c6ccdba61656c0c2ebea18d693e27ed58cfaba9c0cf7cf39"
     }
   ]
 }

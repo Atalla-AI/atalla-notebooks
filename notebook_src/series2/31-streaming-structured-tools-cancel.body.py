@@ -72,6 +72,9 @@ elif not (Path(MODEL_DIR) / "model.safetensors").exists():
 else:
     import gc, threading, torch
     from transformers import AutoTokenizer, AutoModelForCausalLM, TextIteratorStreamer, StoppingCriteria, StoppingCriteriaList
+    import transformers as _tf
+    ev.fact("runtime", {"torch": torch.__version__, "transformers": _tf.__version__, "cc": list(torch.cuda.get_device_capability(0))})
+    ev.check("compute capability is 12.0", tuple(torch.cuda.get_device_capability(0)) == (12, 0))
     ev.check("model weights still match the pinned digest", sha256_file(Path(MODEL_DIR) / "model.safetensors") == WEIGHTS_SHA256)
     tok = AutoTokenizer.from_pretrained(MODEL_DIR, trust_remote_code=False)
     torch.cuda.synchronize(); base = torch.cuda.memory_allocated()

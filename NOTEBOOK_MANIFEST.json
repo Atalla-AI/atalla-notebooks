@@ -117,7 +117,7 @@
     },
     {
       "file": "09-data-profiling-and-quality.py",
-      "sha256": "e9367cb0f79df40c63bde318baf03421da4e8b812cb26d6df2748a3b7f40a18e",
+      "sha256": "084cad7d56722fd8a910547585022953b14f12065411bb2439b407bf87a492cb",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,

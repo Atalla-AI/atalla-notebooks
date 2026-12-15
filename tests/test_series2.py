@@ -16,8 +16,8 @@ NAMES = gen.NAMES
 CONTROLS = re.compile(r"^(ENABLE_GPU|ENABLE_NETWORK|ALLOW_[A-Z_]+|EXPLORE_RELAXED|NVIDIA_INDEX)\s*=\s*(\w+)", re.M)
 
 
-def test_all_ten_series_notebooks_exist_and_generated_files_are_current():
-    assert [n[:2] for n in NAMES] == [str(i) for i in range(25, 35)]
+def test_all_series_notebooks_exist_and_generated_files_are_current():
+    assert [n[:2] for n in NAMES] == [str(i) for i in range(25, 36)]
     stale = [p for p, t in gen.outputs().items() if not (ROOT / p).exists() or (ROOT / p).read_text() != t]
     assert stale == [], "run scripts/build_series2.py"
 

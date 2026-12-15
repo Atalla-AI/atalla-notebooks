@@ -1,7 +1,8 @@
 {
   "schema": "atalla.notebook-manifest-series2/1",
-  "note": "Notebooks 25-34. Separate from NOTEBOOK_MANIFEST.json (00-24).",
+  "note": "Notebooks 25-35. Separate from NOTEBOOK_MANIFEST.json (00-24).",
   "prelude2_sha256": "652914eabc16b8f495ad39ce71eaf599690d1b7efa35fe5072433d2bb1cc1ee2",
+  "inference_worker_sha256": "915d04d68d2a07bb89eade58082be60c8183e02dea97a714eb3cb5a0957200da",
   "notebooks": [
     {
       "name": "25-live-environment-inventory",
@@ -62,6 +63,12 @@
       "source_sha256": "ec98a84066b493b367817dc9f0f6dcdb3da683eb719385dc1f14e44c4f98bad2",
       "paste_sha256": "4d73bc0a0c5a107f2ecc4660eb8b50205b314fcfea47c1c12bd8e9d2de754b37",
       "app_sha256": "035ca72fea8201633f85321710943776bb1d96c9cfe65619223e05e0a8be0845"
+    },
+    {
+      "name": "35-installed-sdk-qualification",
+      "source_sha256": "07dbb0695a266d8e545e4ee0df8c4d691cdab91edba67e208dd45d5928750d80",
+      "paste_sha256": "a0425ffec88c19ab4e8828441db0029ee8502fd4f5cf3e42f971cc58dded136d",
+      "app_sha256": "5ed3c744431fba519dbd27577038732f19ab4115acbac179a5c434af261977b5"
     }
   ]
 }

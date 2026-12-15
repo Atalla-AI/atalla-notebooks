@@ -1,4 +1,4 @@
-"""Compose notebooks 25-34 from notebook_src/series2/ (separate series; 00-24 and their manifest are untouched).
+"""Compose notebooks 25-35 from notebook_src/series2/ (separate series; 00-24 and their manifest are untouched).
 
     python3.13 scripts/build_series2.py          # write paste/series2/*.py, series2_apps/*.py and NOTEBOOK_MANIFEST_SERIES2.json
     python3.13 scripts/build_series2.py --check  # exit 1 if a checked-in file is stale
@@ -19,9 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "notebook_src" / "series2"
 MARIMO_VERSION = "0.26.1"
 MARKER = "# @@PRELUDE2@@"
+WORKER_MARKER = "# @@WORKER@@"   # optional: embeds notebook_src/series2/inference_worker.py as WORKER_SOURCE (a one-line repr, safe to indent)
 NAMES = ["25-live-environment-inventory", "26-dependency-planner", "27-native-sm120-build-and-reproducibility", "28-vllm-source-build-preflight",
          "29-wheel-audit-and-guarded-install", "30-transformers-gpu-reference-inference", "31-streaming-structured-tools-cancel",
-         "32-gpu-data-and-inference-coexistence", "33-local-transport-contract-and-notebook-chat", "34-release-evidence-export"]
+         "32-gpu-data-and-inference-coexistence", "33-local-transport-contract-and-notebook-chat", "34-release-evidence-export",
+         "35-installed-sdk-qualification"]
 SHA = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 
 
@@ -30,6 +32,10 @@ def paste_source(name: str) -> str:
     if body.count(MARKER) != 1:
         raise SystemExit(f"{name}: expected exactly one {MARKER}")
     text = body.replace(MARKER, "\n" + (SRC / "prelude2.py").read_text().rstrip("\n") + "\n")
+    if WORKER_MARKER in text:
+        if text.count(WORKER_MARKER) != 1:
+            raise SystemExit(f"{name}: expected exactly one {WORKER_MARKER}")
+        text = text.replace(WORKER_MARKER, "WORKER_SOURCE = " + repr((SRC / "inference_worker.py").read_text()))
     ast.parse(text)
     return text
 
@@ -50,8 +56,9 @@ def outputs() -> dict:
             continue
         files[f"paste/series2/{name}.py"] = paste_source(name)
         files[f"series2_apps/{name}.py"] = app_source(name)
-    manifest = {"schema": "atalla.notebook-manifest-series2/1", "note": "Notebooks 25-34. Separate from NOTEBOOK_MANIFEST.json (00-24).",
+    manifest = {"schema": "atalla.notebook-manifest-series2/1", "note": "Notebooks 25-35. Separate from NOTEBOOK_MANIFEST.json (00-24).",
                 "prelude2_sha256": SHA((SRC / "prelude2.py").read_bytes()),
+                "inference_worker_sha256": SHA((SRC / "inference_worker.py").read_bytes()),
                 "notebooks": [{"name": n, "source_sha256": SHA((SRC / f"{n}.body.py").read_bytes()),
                                "paste_sha256": SHA(files[f"paste/series2/{n}.py"].encode()), "app_sha256": SHA(files[f"series2_apps/{n}.py"].encode())}
                               for n in NAMES if f"paste/series2/{n}.py" in files]}

@@ -1,0 +1,181 @@
+# %% [markdown]
+# # 35 - installed Atalla SDK qualification (identity, engine gates, optional one real model run)
+# Answers one question honestly: **is the SDK that this kernel imports the installed, hash-verified wheel, and what does that exact code do?**
+# * Identity (always, read-only): the `atalla-ai` distribution, every `RECORD` hash, the import origin, shadowing by `PYTHONPATH`/unpacked trees, whether
+#   `atalla.inference` exists in this build. Classes: `INSTALLED_WHEEL_VERIFIED`, `INSTALLED_RECORD_MISMATCH`, `SHADOWED_OR_UNPACKED`, `EDITABLE`, `NOT_INSTALLED`.
+# * Engine gates on CPU: heavy-import boundary, `VllmEngine` refusal, the standalone worker protocol with the MOCKED engine.
+# * One real generation through the installed SDK's own `TransformersEngine` in a separate worker process (`transformers-reference`, **not vLLM**), plus a
+#   cancelled run, only with all three switches below, a measured SM 12.0 GPU and a model revision pinned by the SDK. Nothing is installed here.
+# A claim of `TRANSFORMERS_GPU_VALIDATED` additionally needs `INSTALLED_WHEEL_VERIFIED`; otherwise the result is `EXPERIMENTAL` (source or shadowed tree).
+
+# %%
+NOTEBOOK = "35-installed-sdk-qualification"
+ENABLE_GPU = False
+ALLOW_MODEL_DOWNLOAD = False
+ALLOW_INFERENCE = False
+# @@PRELUDE2@@
+# @@WORKER@@
+
+# %%
+import base64, csv, importlib.metadata as importlib_metadata, importlib.util, tempfile
+
+
+def record_check(distribution):
+    """Verify every hashed RECORD entry of an installed distribution. Returns (ok, problems, n_checked)."""
+    problems, checked = [], 0
+    for entry in distribution.files or []:
+        if str(entry).endswith((".pyc", "/RECORD")) or "__pycache__" in str(entry):
+            continue
+        if entry.hash is None:
+            continue
+        located = Path(distribution.locate_file(entry))
+        if not located.is_file():
+            problems.append("missing: %s" % entry)
+            continue
+        digest = base64.urlsafe_b64encode(hashlib.sha256(located.read_bytes()).digest()).rstrip(b"=").decode()
+        checked += 1
+        if entry.hash.mode != "sha256" or entry.hash.value != digest:
+            problems.append("hash mismatch: %s" % entry)
+    return (not problems and checked > 0), problems, checked
+
+
+def classify_identity(distribution, origin):
+    """Decide what kind of `atalla` this kernel imports. `distribution` may be None."""
+    if distribution is None:
+        return "SHADOWED_OR_UNPACKED" if origin else "NOT_INSTALLED", {}
+    ok, problems, checked = record_check(distribution)
+    detail = {"version": distribution.version, "record_entries_checked": checked, "problems": problems[:5]}
+    direct = distribution.read_text("direct_url.json") or ""
+    if '"editable": true' in direct.replace('"editable":true', '"editable": true'):
+        return "EDITABLE", detail
+    if not ok:
+        return "INSTALLED_RECORD_MISMATCH", detail
+    owned = {Path(distribution.locate_file(f)).resolve() for f in distribution.files or [] if str(f).endswith("__init__.py")}
+    if origin is None or Path(origin).resolve() not in owned:
+        return "SHADOWED_OR_UNPACKED", {**detail, "origin_not_owned_by_distribution": True}
+    return "INSTALLED_WHEEL_VERIFIED", detail
+
+
+ev = Evidence(NOTEBOOK, "Installed SDK identity, engine gates and optional reference inference")
+try:
+    dist = importlib_metadata.distribution("atalla-ai")
+except importlib_metadata.PackageNotFoundError:
+    dist = None
+spec = importlib.util.find_spec("atalla")
+identity, detail = classify_identity(dist, spec.origin if spec else None)
+has_inference = bool(spec) and importlib.util.find_spec("atalla.inference") is not None
+ev.fact("sdk_identity", identity)
+ev.fact("sdk_identity_detail", detail)
+ev.fact("sdk_has_inference", has_inference)
+ev.fact("backend", "transformers-reference (this is not vLLM; vLLM was not built or run here)")
+ev.fact("session_note", "one kernel session; two stages in it are not two pristine installs")
+print("SDK identity:", identity, detail)
+
+# %%
+# The classifier itself is tested on synthetic distributions so a wrong class cannot pass silently.
+tmp = Path(tempfile.mkdtemp(prefix="atalla-ident-"))
+(tmp / "fakepkg").mkdir()
+(tmp / "fakepkg" / "__init__.py").write_text("x = 1\n")
+info = tmp / "fakepkg-1.0.dist-info"
+info.mkdir()
+(info / "METADATA").write_text("Metadata-Version: 2.1\nName: fakepkg\nVersion: 1.0\n")
+good = base64.urlsafe_b64encode(hashlib.sha256(b"x = 1\n").digest()).rstrip(b"=").decode()
+(info / "RECORD").write_text("fakepkg/__init__.py,sha256=%s,6\nfakepkg-1.0.dist-info/RECORD,,\n" % good)
+fake_dist = importlib_metadata.PathDistribution(info)
+ev.check("a consistent installed distribution is verified", classify_identity(fake_dist, str(tmp / "fakepkg" / "__init__.py"))[0] == "INSTALLED_WHEEL_VERIFIED")
+ev.check("an import from outside the distribution is SHADOWED_OR_UNPACKED", classify_identity(fake_dist, str(tmp / "elsewhere.py"))[0] == "SHADOWED_OR_UNPACKED")
+(tmp / "fakepkg" / "__init__.py").write_text("x = 2\n")
+ev.check("a modified installed file is INSTALLED_RECORD_MISMATCH", classify_identity(fake_dist, str(tmp / "fakepkg" / "__init__.py"))[0] == "INSTALLED_RECORD_MISMATCH")
+ev.check("no distribution and no module is NOT_INSTALLED", classify_identity(None, None)[0] == "NOT_INSTALLED")
+ev.check("no distribution but an importable tree is SHADOWED_OR_UNPACKED", classify_identity(None, "/somewhere/atalla/__init__.py")[0] == "SHADOWED_OR_UNPACKED")
+shutil.rmtree(tmp, ignore_errors=True)
+
+# %%
+workdir = Path(tempfile.mkdtemp(prefix="atalla-worker-"))
+worker_path = workdir / "inference_worker.py"
+worker_path.write_text(WORKER_SOURCE)
+ev.fact("worker_sha256", sha256_bytes(WORKER_SOURCE.encode()))
+
+
+def run_worker(request, timeout=900):
+    """One worker process per request. Returns (exit code, [events]). The worker is a separate interpreter; nothing runs at import."""
+    request_path, events_path = workdir / "request.json", workdir / "events.jsonl"
+    request_path.write_text(json.dumps(request))
+    code, text = sh([sys.executable, str(worker_path), "--request", str(request_path), "--out", str(events_path)], timeout)
+    lines = events_path.read_text().splitlines() if events_path.exists() else []
+    return code, [json.loads(line) for line in lines], sanitize(text, 400)
+
+
+if not has_inference:
+    ev.block("INFERENCE_SDK_NOT_PRESENT", "the SDK imported here has no atalla.inference (a released alpha predates it); a candidate build containing it must be installed first")
+    ev.skip("engine gate and worker checks", "atalla.inference is absent in this SDK build")
+else:
+    boundary = "import sys, atalla.inference; print([m for m in ('torch','vllm','cupy','transformers','huggingface_hub') if m in sys.modules])"
+    code, text = sh([sys.executable, "-c", boundary], 120)
+    ev.check("importing atalla.inference loads no heavy runtime", code == 0 and text.strip() == "[]", output=sanitize(text, 200))
+
+    from atalla.exceptions import EngineUnavailableError
+    from atalla.inference import InferenceConfig, VllmEngine
+    gated = VllmEngine(InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775"))
+    try:
+        gated.load()
+        refused = False
+    except EngineUnavailableError as error:
+        refused = "refused" in str(error) or "UNKNOWN" in str(error)
+    ev.check("VllmEngine refuses to load without measured platform facts", refused and gated.health().state == "OFFLINE")
+
+    code, events, text = run_worker({"backend": "mock", "prompt": "hello", "max_tokens": 4})
+    done = next((e for e in events if e["event"] == "done"), {})
+    ev.check("worker protocol with the MOCKED engine", code == 0 and done.get("provenance") == ["MOCKED"] and done.get("n_deltas") == 4, events=len(events), error=text)
+    code, events, text = run_worker({"backend": "mock", "prompt": "hello", "max_tokens": 5, "cancel_after": 2})
+    done = next((e for e in events if e["event"] == "done"), {})
+    ev.check("worker cancel stops generation (MOCKED engine)", code == 0 and done.get("finish_reason") == "cancelled" and done.get("n_deltas", 99) < 5)
+    code, events, text = run_worker({"backend": "transformers-reference", "model_id": "evil/model", "revision": "0" * 40, "prompt": "x"}, 120)
+    ev.check("worker refuses a model outside the allowlist", code != 0 and any(e["event"] == "error" for e in events), events=[e.get("type") for e in events])
+
+# %%
+gpu_wanted = flag(ENABLE_GPU, "ATALLA_ENABLE_GPU") and flag(ALLOW_MODEL_DOWNLOAD, "ATALLA_ALLOW_MODEL_DOWNLOAD") and flag(ALLOW_INFERENCE, "ATALLA_ALLOW_INFERENCE")
+real_run = False
+if not gpu_wanted:
+    ev.skip("real model generation", "ENABLE_GPU, ALLOW_MODEL_DOWNLOAD and ALLOW_INFERENCE must all be on")
+    ev.fact("inference_status", "INFERENCE_NOT_RUN")
+elif not has_inference:
+    ev.skip("real model generation", "atalla.inference is absent in this SDK build")
+    ev.fact("inference_status", "INFERENCE_NOT_RUN")
+else:
+    gpu = gpu_facts()
+    ev.fact("gpu", gpu)
+    if gpu is None or gpu["cc"] != "12.0":
+        ev.block("GPU_NOT_SM120", "no measured SM 12.0 device", gpu=gpu)
+        ev.fact("inference_status", "INFERENCE_NOT_RUN")
+    else:
+        from atalla.inference import models
+        model = "Qwen/Qwen2.5-0.5B-Instruct"
+        revision = models.pinned_revision(model)
+        base_request = {"backend": "transformers-reference", "model_id": model, "revision": revision, "dtype": "bfloat16", "max_model_len": 1024,
+                        "prompt": "In one sentence, what is a deduplicated dataset?", "max_tokens": 32}
+        free_before = gpu["mem_free_mib"]
+        code, events, text = run_worker(base_request, 1500)
+        loaded = next((e for e in events if e["event"] == "loaded"), {})
+        done = next((e for e in events if e["event"] == "done"), {})
+        closed = next((e for e in events if e["event"] == "closed"), {})
+        ev.check("generation completed through the installed SDK TransformersEngine", code == 0 and bool(done.get("text", "").strip()) and done.get("n_deltas", 0) > 0, error=text)
+        ev.check("weights were resident on the GPU after load", (loaded.get("cuda_allocated_mib") or 0) > 100, cuda_allocated_mib=loaded.get("cuda_allocated_mib"))
+        ev.check("the reply is labelled UNVERIFIED and never GPU_VALIDATED or vLLM", done.get("provenance") == ["UNVERIFIED"] and "vllm" not in json.dumps(loaded.get("health", {})).replace("not vLLM", "").lower())
+        ev.check("model files are safetensors with recorded hashes", bool(loaded.get("weights")) and "unavailable" not in loaded["weights"], weights=loaded.get("weights"))
+        ev.check("allocated CUDA memory is released at close", (closed.get("cuda_allocated_mib") or 0) < 64, after=closed.get("cuda_allocated_mib"))
+        code2, events2, text2 = run_worker({**base_request, "request_id": "acceptance-0002", "max_tokens": 64, "cancel_after": 3}, 1500)
+        done2 = next((e for e in events2 if e["event"] == "done"), {})
+        ev.check("a cancelled generation stops early", code2 == 0 and done2.get("finish_reason") == "cancelled" and done2.get("n_deltas", 99) < 64, n_deltas=done2.get("n_deltas"))
+        after = gpu_facts()
+        ev.check("GPU memory returns near its starting level after the worker processes exit", after is not None and after["mem_free_mib"] >= free_before - 256, before=free_before, after=after and after["mem_free_mib"])
+        ev.fact("model", {"id": model, "revision": revision, "license": "apache-2.0", "trust_remote_code": False})
+        ev.fact("sample", {"prompt": base_request["prompt"], "reply": done.get("text", "")[:300], "n_deltas": done.get("n_deltas"), "max_tokens": 32})
+        real_run = code == 0
+        ev.fact("inference_status", "TRANSFORMERS_REFERENCE_RUN" if real_run else "INFERENCE_NOT_RUN")
+
+# %%
+shutil.rmtree(workdir, ignore_errors=True)
+success = "TRANSFORMERS_GPU_VALIDATED" if (real_run and identity == "INSTALLED_WHEEL_VERIFIED") else ("EXPERIMENTAL" if real_run else "CPU_VALIDATED")
+status = ev.finalize(success)
+print(json.dumps({"status": status, "sdk_identity": identity, "inference_status": ev.data["facts"].get("inference_status", "INFERENCE_NOT_RUN")}))

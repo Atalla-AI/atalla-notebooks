@@ -239,7 +239,7 @@ ev.check("missing file raises an AtallaError", raises(assess, WORK / "missing.cs
 (WORK / "notes.txt").write_text("not a dataset")
 ev.check("unsupported file type raises an AtallaError", raises(assess, WORK / "notes.txt"))
 ev.check("unknown label column raises an AtallaError", raises(assess, DATA, "no_such_column"))
-ev.skip("optional cuDF profiling experiment", "intentionally not part of 09; the first cell prepares RAPIDS in a separate environment that this CPU profiling does not use")
+ev.skip("optional cuDF profiling experiment", "cuDF is blocked by this environment's protected packages (see notebook 26); the GPU stage below uses CuPy and RMM through the SDK worker instead")
 
 # %% [markdown]
 # ## Evidence

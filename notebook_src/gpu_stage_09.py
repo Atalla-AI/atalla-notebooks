@@ -4,16 +4,9 @@
 def gpu09_run():
     stage = gpu_new_stage("SDK RAPIDS worker on CuPy: the exact-duplicate rows of the CPU-validated fixture, and one small controlled RMM allocation. "
                           "The cuDF profile cross-check is reported as the canonical plan verdict, not run. Not a benchmark.", "sdk_worker")
-    plan_for_cudf = None
-    try:  # the verdict for the cuDF profile in THIS environment, from the canonical planner (read-only dry run; installs nothing)
-        from atalla.compatibility import inventory as cudf_inventory
-        from atalla.compatibility import resolver as cudf_resolver
-
-        cudf_result = cudf_resolver.plan_profile(cudf_inventory.collect_live(with_gpu=False, with_pip_check=False), "rapids-cudf", nvidia_index=False)
-        plan_for_cudf = {"profile": "rapids-cudf", "status": cudf_result["status"], "plan_id": (cudf_result.get("plan_record") or {}).get("plan_id"),
-                         "explanation": [str(x)[:200] for x in (cudf_result.get("explanation") or [])[:3]], "installed_nothing": True}
-    except Exception as error:
-        plan_for_cudf = {"profile": "rapids-cudf", "status": "PLAN_UNAVAILABLE", "reason": sanitize(f"{type(error).__name__}: {error}")[:200]}
+    # cuDF is not planned or run here: the profile has no installable package list, and notebook 26 (dependency planner) holds the measured verdict for this environment.
+    plan_for_cudf = {"profile": "rapids-cudf", "status": "BLOCKED_DEPENDENCY_SEE_NOTEBOOK_26", "installed_nothing": True,
+                     "reason": "cuDF needs numba<0.65 while this environment has a newer numba (measured by notebook 26); never forced"}
     stage["cudf_profile_plan"] = plan_for_cudf
     if rapids_python is None or ev.data["status"] != "PASS":
         stage["reason"] = rapids_state.get("reason") or "the CPU validation of this notebook did not PASS"

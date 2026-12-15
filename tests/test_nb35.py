@@ -149,11 +149,14 @@ def test_worker_rejects_a_missing_request_file(tmp_path):
 REAL_SDK = importlib.util.find_spec("atalla") is not None and importlib.util.find_spec("atalla.inference") is not None
 
 
-@pytest.mark.skipif(not REAL_SDK, reason="the SDK importable here has no atalla.inference (a released alpha predates it)")
-def test_worker_runs_against_the_real_sdk_with_the_mocked_engine(tmp_path):
+def test_worker_against_whatever_sdk_is_importable_here_succeeds_or_fails_closed(tmp_path):
+    """No skip: with an SDK that has atalla.inference the MOCKED run succeeds; with a released alpha that predates it (or none) the worker exits 1 with an error event."""
     (tmp_path / "r.json").write_text(json.dumps({"backend": "mock", "prompt": "x", "max_tokens": 3}))
     proc = subprocess.run([sys.executable, str(WORKER), "--request", str(tmp_path / "r.json"), "--out", str(tmp_path / "e.jsonl")], capture_output=True, text=True,
                           env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}, timeout=120)
     events = [json.loads(l) for l in (tmp_path / "e.jsonl").read_text().splitlines()]
-    assert proc.returncode == 0, proc.stderr[-500:]
-    assert [e for e in events if e["event"] == "done"][0]["provenance"] == ["MOCKED"]
+    if REAL_SDK:
+        assert proc.returncode == 0, proc.stderr[-500:]
+        assert [e for e in events if e["event"] == "done"][0]["provenance"] == ["MOCKED"]
+    else:
+        assert proc.returncode == 1 and events[-1]["event"] == "error" and events[-1]["type"] in ("ModuleNotFoundError", "ImportError")

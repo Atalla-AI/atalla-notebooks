@@ -33,7 +33,8 @@ def weight_hashes(model_id, revision):
 
         from huggingface_hub import snapshot_download
 
-        root = Path(snapshot_download(model_id, revision=revision, local_files_only=True, token=False))
+        root = Path(snapshot_download(model_id, revision=revision, local_files_only=True, token=False,
+                                      allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"]))   # the SDK downloads exactly these
         out = {}
         for path in sorted(root.glob("*.safetensors")):
             digest = hashlib.sha256()

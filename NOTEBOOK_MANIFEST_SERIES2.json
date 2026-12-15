@@ -42,9 +42,9 @@
     },
     {
       "name": "31-streaming-structured-tools-cancel",
-      "source_sha256": "29e4f5e419235af9387d7cf7f5739e3235c2ada3a8a0144e59c762a22e4e60b2",
-      "paste_sha256": "2838d54f46ae47922c3b4bec0f54a314e8854f6c68db35368afe2ac7beb9aa25",
-      "app_sha256": "fc27dc8f94b8fb36784a7ce24fd7b69377999420a6c8647915073120de2126a2"
+      "source_sha256": "6b98c522baa8cb8f70d69980681be779dfc02507cf55a2928b0b0c3a21d94d95",
+      "paste_sha256": "1cf91c888d12b5a1722ecc5972d7ac82136e07d7aacb8921d9b73e0e232b8d55",
+      "app_sha256": "a8d16c8f12850d3995f1fc96d7700f019ef77958069fb8a424b92f3ba0d32580"
     },
     {
       "name": "32-gpu-data-and-inference-coexistence",

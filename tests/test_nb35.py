@@ -38,7 +38,7 @@ class _Engine:
     def was_cancelled(self, rid): return rid in self.cancelled
     def close(self): pass
 class VllmEngine:
-    def __init__(self, config): self.config = config
+    def __init__(self, config, sm=None, torch_cuda=None): self.config = config
     def health(self): return _Health("OFFLINE", "UNVERIFIED")
     def load(self): raise EngineUnavailableError("inference refused: GPU compute capability UNKNOWN")
 def create_engine(config=None, mock=False, backend="vllm"):

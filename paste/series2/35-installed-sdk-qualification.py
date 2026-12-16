@@ -260,13 +260,14 @@ else:
 
     from atalla.exceptions import EngineUnavailableError
     from atalla.inference import InferenceConfig, VllmEngine
-    gated = VllmEngine(InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775"))
+    # wrong facts are passed in: with none, newer SDK builds measure the device themselves and correctly load on an SM 12.0 GPU
+    gated = VllmEngine(InferenceConfig(model_id="Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775"), sm=(9, 0), torch_cuda="13.0")
     try:
         gated.load()
         refused = False
     except EngineUnavailableError as error:
-        refused = "refused" in str(error) or "UNKNOWN" in str(error)
-    ev.check("VllmEngine refuses to load without measured platform facts", refused and gated.health().state == "OFFLINE")
+        refused = "refused" in str(error)
+    ev.check("VllmEngine refuses to load on a GPU that is not SM 12.0", refused and gated.health().state == "OFFLINE")
 
     code, events, text = run_worker({"backend": "mock", "prompt": "hello", "max_tokens": 4})
     done = next((e for e in events if e["event"] == "done"), {})

@@ -66,9 +66,9 @@
     },
     {
       "name": "35-installed-sdk-qualification",
-      "source_sha256": "07dbb0695a266d8e545e4ee0df8c4d691cdab91edba67e208dd45d5928750d80",
-      "paste_sha256": "ce344a2198f9c6f8672902532bdc3334d4ed47aa016ba9cab36641b7f8dc86f0",
-      "app_sha256": "86331bcc6599f272c6ccdba61656c0c2ebea18d693e27ed58cfaba9c0cf7cf39"
+      "source_sha256": "92e6228541d5d88c963876936136925b7a25ad645d80770ac639c9e7ff0f6822",
+      "paste_sha256": "ad82a7eae2013dd1baac91d81263ddc6ddcf053dbb7ec1d781297cf7c5796b38",
+      "app_sha256": "0cf847b55a09e7a98fccfd589ba469dba5f21b0585b1cc8599644e91d4b8aae7"
     }
   ]
 }

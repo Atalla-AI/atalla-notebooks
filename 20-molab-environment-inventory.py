@@ -752,6 +752,11 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
         return _hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+    def inv_redact(requirement):
+        """A direct reference may carry credentials or a local path; the snapshot is shipped, so neither is kept."""
+        return re.sub(r"@\s*(?:file:\S+|[a-z+]+://[^/\s]*@\S+)", "@ <redacted-url>", requirement)
+
+
     def inv_requires_digest(requires):
         return None if requires is None else inv_digest(sorted(requires))  # None = unknown, [] = genuinely none
 
@@ -820,7 +825,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
             if not raw_name:
                 continue
             key = inv_canon(raw_name)
-            requires = sorted(dist.requires or [])
+            requires = sorted(inv_redact(r) for r in dist.requires or [])
             wheel = dist.read_text("WHEEL") or ""
             tags = sorted(line.split(":", 1)[1].strip() for line in wheel.splitlines() if line.startswith("Tag:")) or None
             record = dist.read_text("RECORD")

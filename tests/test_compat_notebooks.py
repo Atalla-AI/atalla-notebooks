@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift"]
-HAVE_SDK = importlib.util.find_spec("atalla") is not None and importlib.util.find_spec("atalla.compatibility") is not None
+HAVE_SDK = importlib.util.find_spec("atalla") is not None and importlib.util.find_spec("atalla.compatibility") is not None   # parent first: a child spec raises without it
 needs_sdk = pytest.mark.skipif(not HAVE_SDK, reason="atalla-ai (with atalla.compatibility) is not importable")
 ALL_PATHS = [p for p in sys.path if p and Path(p).is_dir()]
 NO_SDK_PATHS = [p for p in ALL_PATHS if not (Path(p) / "atalla").exists()]

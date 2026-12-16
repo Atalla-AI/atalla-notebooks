@@ -13,7 +13,8 @@ NOTEBOOK = "12-ai-training-dataset-preparation"
 # @@PRELUDE@@
 
 # %%
-os.environ.setdefault("ATALLA_CPU_ONLY", "1")
+if os.environ.get("ATALLA_ENABLE_GPU") != "1":  # the GPU opt-in must not be cancelled by this default
+    os.environ.setdefault("ATALLA_CPU_ONLY", "1")
 ALLOW_SDK_INSTALL = False  # visible opt-in: set True to let this notebook add ONLY the verified atalla-ai release wheel (--no-deps) to this environment
 OUTPUT_ROOT = resolve_output_root()
 OUT, WORK = prepare_output(NOTEBOOK, OUTPUT_ROOT)

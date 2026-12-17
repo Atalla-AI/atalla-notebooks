@@ -24,7 +24,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 FILES = sorted(ROOT.glob("[0-9][0-9]-*.py"))
 LEGACY = [p for p in FILES if int(p.name[:2]) <= 8]
-PLAIN = [p for p in FILES if int(p.name[:2]) >= 9]
+DASHBOARD = ROOT / "25-molab-gpu-dashboard.py"   # hand-written interactive marimo app with its own invariants
+PLAIN = [p for p in FILES if 9 <= int(p.name[:2]) < 25]
 MANIFEST = json.loads((ROOT / "NOTEBOOK_MANIFEST.json").read_text())
 HAVE_SDK = importlib.util.find_spec("atalla") is not None
 # CI sets ATALLA_REQUIRE_SDK=1: a missing SDK then makes the positive tests FAIL instead of skipping silently.
@@ -55,7 +56,7 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 # --- layout and immutability --------------------------------------------------------------------
 def test_exactly_twenty_five_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(25)]
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(26)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
@@ -70,7 +71,7 @@ def test_manifest_matches_current_marimo_notebooks():
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
     pasted = [n for n in MANIFEST["notebooks"] if n["format"] == "cell-paste-script"]
-    assert len(MANIFEST["notebooks"]) - len(pasted) == 25 and len(pasted) == 5
+    assert len(MANIFEST["notebooks"]) - len(pasted) == 26 and len(pasted) == 5
     for entry in pasted:
         assert sha(ROOT / entry["file"]) == entry["sha256"], "run scripts/update_manifest.py"
 
@@ -488,3 +489,14 @@ def test_19_rejects_malformed_and_oversized_records(tmp_path):
     done = run_19(tmp_path, {"ATALLA_NATIVE_06": str(tmp_path / "06.json"), "ATALLA_NATIVE_07": str(tmp_path / "07.json")})
     data = json.loads((tmp_path / "out" / "19-sm120-same-binary" / "evidence.json").read_text())
     assert data["extra"]["same_binary"]["verdict"] == "NOT_RUN" and data["status"] != "PASS"
+
+
+def test_dashboard_notebook_installs_nothing_and_uses_the_canonical_suite():
+    text = DASHBOARD.read_text()
+    compile(text, str(DASHBOARD), "exec")
+    assert text.startswith("import marimo\n")
+    assert "gpu_suite.run_suite" in text and "rapids.RapidsWorker" in text
+    assert "run_button" in text and "mo.stop(not run_gpu.value" in text   # nothing runs until pressed
+    for forbidden in ("pip install", "pip\", \"install", "shell=True", "os.system", "LD_LIBRARY_PATH", "hf_", "HF_TOKEN", "input("):
+        assert forbidden not in text, forbidden
+    assert "IMPORTED_NOTEBOOK_EVIDENCE" in text and "LIVE_GPU_JOB" not in text

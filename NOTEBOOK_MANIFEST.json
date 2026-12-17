@@ -296,6 +296,18 @@
       "remaining_validation": "GPU path pending a founder-run molab session"
     },
     {
+      "file": "25-molab-gpu-dashboard.py",
+      "sha256": "b32291023f1edc630af7db00d839ee22ad10b08b36a718b7f270be3be91a60a0",
+      "format": "marimo-app",
+      "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
+      "immutable": false,
+      "expected_mode": "cpu+gpu-opt-in",
+      "expected_status": "CPU_ONLY unless run in a molab GPU session; the report is IMPORTED_NOTEBOOK_EVIDENCE, never server evidence",
+      "notes": "canonical atalla.engines.gpu_suite.run_suite in per-library worker processes; bounded charts; Studio-compatible atalla.gpu-analytics/1 export with SHA-256; optional pinned Qwen3.5-4B in its own process; installs nothing",
+      "sdk_pin": "706cbe65328e14b70839e85b2e29fca7e5984d8d",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
       "file": "22-molab-compatibility-drift.py",
       "sha256": "ffa3679c55583f1355d43f695867fcf4aad085856e676e701f2e1af5de171692",
       "format": "marimo-app",

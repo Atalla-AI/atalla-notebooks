@@ -48,6 +48,7 @@ PLAIN = {
     "21-molab-dependency-plan": ("cpu", "PASS expected (plans only; ACCEPT is not GPU validation)", "pip dry-run plans per profile verified by atalla.compatibility; installs nothing"),
     "23-molab-native-cupy-gpu-validation": ("cpu+gpu-opt-in", "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL", "never run on a GPU yet; fresh canonical plan, guarded CuPy install, CPU-referenced Atalla dedupe/Jaccard"),
     "24-molab-native-cuvs-gpu-validation": ("cpu+gpu-opt-in", "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL", "never run on a GPU yet; fresh canonical plan, guarded cuVS install, exact-reference top-k"),
+    "25-molab-gpu-dashboard": ("cpu+gpu-opt-in", "CPU_ONLY unless run in a molab GPU session; the report is IMPORTED_NOTEBOOK_EVIDENCE, never server evidence", "canonical atalla.engines.gpu_suite.run_suite in per-library worker processes; bounded charts; Studio-compatible atalla.gpu-analytics/1 export with SHA-256; optional pinned Qwen3.5-4B in its own process; installs nothing"),
     "22-molab-compatibility-drift": ("cpu", "PASS expected (self-test synthetic; comparison needs your snapshots)", "snapshot drift incl. metadata changes at unchanged versions; re-evaluates saved plans"),
 }
 PASTE = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift", "23-molab-native-cupy-gpu-validation", "24-molab-native-cuvs-gpu-validation"]

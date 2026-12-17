@@ -51,7 +51,7 @@ from pathlib import Path
 EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
 SDK_DISTRIBUTION = "atalla-ai"
 SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-SDK_PIN = "bc0e581da5c60dff10aebf4ae7ce8b3ae9bbb392"  # immutable commit this notebook set was validated against
+SDK_PIN = "706cbe65328e14b70839e85b2e29fca7e5984d8d"  # immutable commit this notebook set was validated against
 SDK_MIN_VERSION = "0.1.0a1"
 STATUSES = (
     "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",

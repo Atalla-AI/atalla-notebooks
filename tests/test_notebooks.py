@@ -56,7 +56,7 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 # --- layout and immutability --------------------------------------------------------------------
 def test_exactly_twenty_five_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(25)]
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(26)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)

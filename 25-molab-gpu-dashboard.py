@@ -41,10 +41,10 @@ def _(mo):
     from importlib import metadata
     from pathlib import Path
 
-    SDK_VERSION = "0.1.0a16"
-    SDK_WHEEL = "atalla_ai-0.1.0a16-py3-none-any.whl"
-    SDK_SHA256 = "dc8af7d3afcee179b793ef4b2059de10608b255fcc621ec786bb7cd41973851b"
-    SDK_URL = f"https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.16/{SDK_WHEEL}"
+    SDK_VERSION = "0.1.0a17"
+    SDK_WHEEL = "atalla_ai-0.1.0a17-py3-none-any.whl"
+    SDK_SHA256 = "981d91dac496c1151d7baccba4370e0cba561b9513cc79654fb2f0d3da66baca"
+    SDK_URL = f"https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.17/{SDK_WHEEL}"
 
     def installed_sdk():
         try:
@@ -75,8 +75,33 @@ def _(Path, SDK_SHA256, SDK_URL, SDK_VERSION, SDK_WHEEL, autorun, hashlib, insta
 
     from atalla import __version__ as sdk_version
     from atalla.engines import gpu_suite, rapids
-    from atalla.runtime import molab_setup
-    return gpu_suite, molab_setup, rapids, sdk_version
+    from atalla.runtime import cloud_worker, molab_setup
+    return cloud_worker, gpu_suite, molab_setup, rapids, sdk_version
+
+
+@app.cell
+def _(mo):
+    connect_code = mo.ui.text(kind="password", label="Atalla connect code (from Studio, GPU analytics)", full_width=True)
+    connect = mo.ui.run_button(label="Connect Studio")
+    disconnect = mo.ui.run_button(label="Stop the Studio worker")
+    mo.vstack([mo.md("**Atalla Studio (optional).** To drive this GPU from https://atalla-ai-studio.web.app with nothing installed on your computer, "
+                     "press **Connect molab GPU** there and paste the code here. It is a secret: keep it in this password field, not in a cell."),
+               connect_code, mo.hstack([connect, disconnect], justify="start")])
+    return connect, connect_code, disconnect
+
+
+@app.cell
+def _(cloud_worker, connect, connect_code, disconnect, mo):
+    if disconnect.value:
+        cloud_worker.stop()
+    elif connect.value:
+        mo.stop(not connect_code.value, mo.md("Paste the connect code first."))
+        try:
+            cloud_worker.start(connect_code.value)
+        except cloud_worker.CloudError as problem:
+            mo.stop(True, mo.md(f"Not connected: {problem}"))
+    mo.md(f"**Studio worker:** {cloud_worker.status()['state']}")
+    return
 
 
 @app.cell

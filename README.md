@@ -147,3 +147,9 @@ Evidence records `sdk.provenance` levels (`api_compatible`, `version_verified`, 
 `artifact_verified` is always false because no approved build record exists. These checks show local consistency,
 not authenticity. Notebook 15 reports `SDK_PROVENANCE_VERIFIED` or `SDK_PROVENANCE_UNVERIFIED` separately from
 `CPU_ALPHA_READY`; evidence that predates this field counts as unverified. Editable installs are not supported.
+
+## 26 - public PyPI to Studio
+
+`26-pypi-to-studio-cloud-e2e.py` installs `atalla==0.1.0a18` from pypi.org in a molab RTX PRO 6000 sandbox, builds a synthetic support and
+sales project (SDK pipelines on CPU engines; cuDF, cuML and cuVS on the GPU, checked against plain Python), runs Qwen3.5-4B on the Atalla
+vLLM build and connects Atalla Studio. It was run on 2026-12-19; nothing runs until its button is pressed.

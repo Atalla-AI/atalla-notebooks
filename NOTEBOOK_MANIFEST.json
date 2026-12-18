@@ -297,7 +297,7 @@
     },
     {
       "file": "25-molab-gpu-dashboard.py",
-      "sha256": "592362ae44b7a2cc4528b433a2f21fdb3cf0a647d2e4c7caac60fcd924058d4d",
+      "sha256": "3073fbb2a34c0b397ca8c6ec8045dde7f02e4dd9360ed1247c8619d931b71905",
       "format": "marimo-app",
       "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
       "immutable": false,

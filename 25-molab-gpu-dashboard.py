@@ -41,10 +41,10 @@ def _(mo):
     from importlib import metadata
     from pathlib import Path
 
-    SDK_VERSION = "0.1.0a17"
-    SDK_WHEEL = "atalla_ai-0.1.0a17-py3-none-any.whl"
-    SDK_SHA256 = "981d91dac496c1151d7baccba4370e0cba561b9513cc79654fb2f0d3da66baca"
-    SDK_URL = f"https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.17/{SDK_WHEEL}"
+    SDK_VERSION = "0.1.0a18"
+    SDK_WHEEL = "atalla_ai-0.1.0a18-py3-none-any.whl"
+    SDK_SHA256 = "3747d5c74f2caee0a857cdfed849c92787e581ccb502ab7f2c4fd2eb222ff797"
+    SDK_URL = f"https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.18/{SDK_WHEEL}"
 
     def installed_sdk():
         try:
@@ -148,7 +148,7 @@ def _(Path, autorun, gpu_suite, hashlib, json, mo, molab_setup, os, platform, ra
     _setup = molab_setup.status()   # checked again here: the environment can change after the button was drawn
     mo.stop(_setup["state"] != "READY", mo.md(f"Not run: the GPU environment is **{_setup['state']}**."))
     _extra = os.environ.get("ATALLA_RAPIDS_EXTRA_OVERLAY", "")
-    _worker = rapids.RapidsWorker(python=sys.executable, overlay=_setup["overlay"], extra_overlays=(_extra,) if _extra else (), timeout=240)
+    _worker = rapids.RapidsWorker(python=sys.executable, overlay=_setup["overlay"], extra_overlays=(_extra,) if _extra else tuple(_setup.get("extras", [])), timeout=240)
     report = gpu_suite.run_suite(_worker, rows=rows.value, seed=42, run_id=f"nb25-{rows.value}-{os.urandom(4).hex()}",
                                  source="IMPORTED_NOTEBOOK_EVIDENCE", sdk_version=sdk_version)
     document = json.loads(report.model_dump_json(by_alias=True))

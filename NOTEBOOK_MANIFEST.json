@@ -308,6 +308,18 @@
       "remaining_validation": "GPU path pending a founder-run molab session"
     },
     {
+      "file": "26-pypi-to-studio-cloud-e2e.py",
+      "sha256": "5bbcdd49b4ed6db639644603ac90f9fa7035ed37c61d84157aeaba28e02410c3",
+      "format": "marimo-app",
+      "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py",
+      "immutable": false,
+      "expected_mode": "gpu-opt-in",
+      "expected_status": "Runs only on a molab RTX PRO 6000 after its button; the report is IMPORTED_NOTEBOOK_EVIDENCE",
+      "notes": "public PyPI atalla 0.1.0a18; synthetic support/sales project on cuDF/cuML/cuVS checked against plain Python; Qwen3.5-4B on the Atalla vLLM build; Studio connect cell",
+      "sdk_pin": "9a25b8a539283ceabf4f3e20928159bd8f8100e6",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
       "file": "22-molab-compatibility-drift.py",
       "sha256": "21e69ed43d928503f3ca6d612b32d1605965534850f77b28879ac301e5380a18",
       "format": "marimo-app",

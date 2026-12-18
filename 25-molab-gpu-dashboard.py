@@ -17,8 +17,8 @@ def _():
         contract `atalla.gpu-analytics/1`. An optional second section loads the pinned `Qwen/Qwen3.5-4B` through the SDK's
         `VllmEngine` in its own process.
 
-        * **No installs.** This notebook never installs or upgrades anything. The released `atalla-ai` wheel, the Atalla vLLM
-          wheel and the hash-pinned RAPIDS overlays must already be prepared (see notebooks 20-24 and the docs).
+        * **Explicit installs only.** A button installs the released, checksum-pinned `atalla-ai` wheel; a second button prepares the
+          hash-pinned RAPIDS overlay through `atalla.runtime.molab_setup`, the installer Studio also uses. Platform packages are not changed.
         * **Every library runs in a separate worker process** with a clean environment; a failing library is reported
           `BLOCKED` or `FAIL` with its error code and is never replaced by a CPU run.
         * **Labels.** A report produced here is exported as `IMPORTED_NOTEBOOK_EVIDENCE`. Only an authorised controller can
@@ -31,57 +31,116 @@ def _():
 
 @app.cell
 def _(mo):
+    import hashlib
+    import json
     import os
+    import platform
+    import subprocess
+    import sys
+    import urllib.request
+    from importlib import metadata
+    from pathlib import Path
 
-    overlay = mo.ui.text(value=os.environ.get("ATALLA_RAPIDS_OVERLAY", ""), full_width=True,
-                         label="RAPIDS overlay directory (blank = the installed stack)")
-    extra_overlay = mo.ui.text(value=os.environ.get("ATALLA_RAPIDS_EXTRA_OVERLAY", ""), full_width=True,
-                               label="Extra overlay (for example the small cuCIM folder, optional)")
-    rows = mo.ui.slider(10_000, 100_000, step=10_000, value=20_000, label="Synthetic rows")
-    run_gpu = mo.ui.run_button(label="Run GPU analytics")
-    mo.vstack([overlay, extra_overlay, rows, run_gpu])
-    return extra_overlay, overlay, rows, run_gpu
+    SDK_VERSION = "0.1.0a16"
+    SDK_WHEEL = "atalla_ai-0.1.0a16-py3-none-any.whl"
+    SDK_SHA256 = "dc8af7d3afcee179b793ef4b2059de10608b255fcc621ec786bb7cd41973851b"
+    SDK_URL = f"https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.16/{SDK_WHEEL}"
+
+    def installed_sdk():
+        try:
+            return metadata.version("atalla-ai")
+        except metadata.PackageNotFoundError:
+            return None
+
+    install_sdk = mo.ui.run_button(label=f"Install the released SDK {SDK_VERSION}")
+    autorun = os.environ.get("ATALLA_NB25_AUTORUN") == "1"   # explicit opt-in for a scripted run of this whole file
+    mo.vstack([mo.md(f"**Step 1 · SDK.** Installed: `{installed_sdk() or 'none'}` · needed: `{SDK_VERSION}`. "
+                     "Only the SDK wheel is installed (checksum verified, no dependency changes)."), install_sdk])
+    return (Path, SDK_SHA256, SDK_URL, SDK_VERSION, SDK_WHEEL, autorun, hashlib, install_sdk, installed_sdk, json, os, platform,
+            subprocess, sys, urllib)
 
 
 @app.cell
-def _(extra_overlay, mo, overlay, rows, run_gpu):
-    import hashlib
-    import json
-    import platform
-    import sys
-    from pathlib import Path
-
-    mo.stop(not run_gpu.value, mo.md("Press **Run GPU analytics**."))
-
-    def _absolute(value):
-        if not value.strip():
-            return None
-        path = Path(value.strip())
-        if not path.is_absolute() or not path.is_dir():
-            raise ValueError("overlay folders must be existing absolute directories")
-        return path
+def _(Path, SDK_SHA256, SDK_URL, SDK_VERSION, SDK_WHEEL, autorun, hashlib, install_sdk, installed_sdk, mo, subprocess, sys, urllib):
+    if installed_sdk() != SDK_VERSION and (install_sdk.value or autorun):
+        _wheel = Path("/marimo") / SDK_WHEEL
+        if not _wheel.is_file():
+            urllib.request.urlretrieve(SDK_URL, _wheel)
+        if hashlib.sha256(_wheel.read_bytes()).hexdigest() != SDK_SHA256:
+            raise RuntimeError("SDK wheel checksum mismatch; delete the file and retry.")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--force-reinstall", str(_wheel)], check=True, timeout=300)
+        for _name in [m for m in sys.modules if m == "atalla" or m.startswith("atalla.")]:
+            del sys.modules[_name]
+    mo.stop(installed_sdk() != SDK_VERSION, mo.md(f"Waiting for SDK {SDK_VERSION}: press the install button above."))
 
     from atalla import __version__ as sdk_version
     from atalla.engines import gpu_suite, rapids
+    from atalla.runtime import molab_setup
+    return gpu_suite, molab_setup, rapids, sdk_version
 
-    extras = tuple(p for p in (_absolute(extra_overlay.value),) if p)
-    worker = rapids.RapidsWorker(python=sys.executable, overlay=_absolute(overlay.value), extra_overlays=extras, timeout=240)
-    report = gpu_suite.run_suite(worker, rows=rows.value, seed=42, run_id=f"nb25-{rows.value}",
+
+@app.cell
+def _(mo):
+    get_state, set_state = mo.state("UNKNOWN")
+    refresh = mo.ui.refresh(default_interval="10s", label="Check the GPU environment")
+    prepare = mo.ui.run_button(label="Prepare GPU environment (several GB, once per sandbox)")
+    cancel = mo.ui.run_button(label="Cancel installation")
+    mo.hstack([prepare, cancel, refresh], justify="start")
+    return cancel, get_state, prepare, refresh, set_state
+
+
+@app.cell
+def _(autorun, cancel, get_state, mo, molab_setup, prepare, refresh, set_state):
+    import time as _time
+
+    refresh
+    if cancel.value:
+        molab_setup.cancel()
+    current = molab_setup.status()
+    if prepare.value or (autorun and current["state"] == "NOT_INSTALLED"):
+        current = {**current, **molab_setup.start()}
+    while autorun and current["state"] == "INSTALLING":
+        _time.sleep(10)
+        current = molab_setup.status()
+    if current["state"] != get_state():
+        set_state(current["state"])
+    mo.vstack([mo.md(f"**Step 2 · GPU environment: {current['state']}**" + (f" · {current['detail']}" if current.get("detail") else "")),
+               mo.plain_text(current["log_tail"]) if current["state"] in ("INSTALLING", "FAILED", "INTERRUPTED") else mo.md("")])
+    return
+
+
+@app.cell
+def _(get_state, mo):
+    rows = mo.ui.slider(10_000, 100_000, step=10_000, value=20_000, label="Synthetic rows")
+    run_gpu = mo.ui.run_button(label="Run GPU analytics", disabled=get_state() != "READY")
+    mo.vstack([mo.md("**Step 3 · Analytics.** The button is enabled only when the environment is READY."), rows, run_gpu])
+    return rows, run_gpu
+
+
+@app.cell
+def _(Path, autorun, gpu_suite, hashlib, json, mo, molab_setup, os, platform, rapids, rows, run_gpu, sdk_version, sys):
+    mo.stop(not (run_gpu.value or autorun), mo.md("Press **Run GPU analytics** once the environment is READY."))
+    _setup = molab_setup.status()   # checked again here: the environment can change after the button was drawn
+    mo.stop(_setup["state"] != "READY", mo.md(f"Not run: the GPU environment is **{_setup['state']}**."))
+    _extra = os.environ.get("ATALLA_RAPIDS_EXTRA_OVERLAY", "")
+    _worker = rapids.RapidsWorker(python=sys.executable, overlay=_setup["overlay"], extra_overlays=(_extra,) if _extra else (), timeout=240)
+    report = gpu_suite.run_suite(_worker, rows=rows.value, seed=42, run_id=f"nb25-{rows.value}-{os.urandom(4).hex()}",
                                  source="IMPORTED_NOTEBOOK_EVIDENCE", sdk_version=sdk_version)
     document = json.loads(report.model_dump_json(by_alias=True))
+    gpu_suite.validate_report(document)
     payload = json.dumps(document, indent=2, sort_keys=True, allow_nan=False)
     digest = hashlib.sha256(payload.encode()).hexdigest()
     out = Path("atalla-gpu-analytics-nb25.json")
     out.write_text(payload)
     environment = {"python": platform.python_version(), "sdk": sdk_version, "report_sha256": digest, "file": str(out)}
-    return document, environment, hashlib, json, payload
+    return document, environment, payload
 
 
 @app.cell
 def _(document, environment, mo):
     ops = document["operations"]
     table = mo.ui.table([{"library": o.get("library"), "operation": o.get("operation"), "status": o["status"],
-                          "seconds": o.get("seconds"), "error": o.get("error_code")} for o in ops], selection=None)
+                          "seconds": o.get("seconds"), "error": o.get("error_code")} for o in ops], selection=None, page_size=20)
     device = document.get("device") or {}
     mo.vstack([
         mo.md(f"**Device:** {device.get('name', 'not available')} · CC {device.get('compute_capability', '?')} · "
@@ -97,18 +156,22 @@ def _(document, mo):
     analytics = document.get("analytics")
     mo.stop(analytics is None, mo.md("The GPU analytics step did not produce charts (see the table: BLOCKED or FAIL is reported, not hidden)."))
 
-    def bars(title, items, label, value):
-        top = max((i[value] for i in items), default=1) or 1
-        rows_svg = "".join(
+    def bars(title, items, label):
+        top = max((i["cents"] for i in items), default=1) or 1
+        body = "".join(
             f'<g transform="translate(0,{n * 22})"><text x="0" y="14" font-size="12" fill="currentColor">{i[label]}</text>'
-            f'<rect x="90" y="3" width="{300 * i[value] / top:.1f}" height="14" fill="#1f4fd8"/>'
-            f'<text x="{96 + 300 * i[value] / top:.1f}" y="14" font-size="11" fill="currentColor">{i[value]:,}</text></g>'
+            f'<rect x="90" y="3" width="{300 * i["cents"] / top:.1f}" height="14" fill="#1f4fd8"/>'
+            f'<text x="{96 + 300 * i["cents"] / top:.1f}" y="14" font-size="11" fill="currentColor">{i["cents"] / 100:,.2f}</text></g>'
             for n, i in enumerate(items))
         return mo.Html(f'<figure><figcaption><b>{title}</b></figcaption><svg role="img" aria-label="{title}" '
-                       f'width="520" height="{len(items) * 22 + 4}">{rows_svg}</svg></figure>')
+                       f'width="520" height="{len(items) * 22 + 4}">{body}</svg></figure>')
 
-    mo.vstack([bars("Revenue by region (cents)", analytics["regional"], "region", "revenue_cents"),
-               bars("Revenue by day (cents)", analytics["daily"][:30], "day", "revenue_cents")])
+    mo.vstack([
+        mo.md(f"**Rows:** {analytics['rows']:,} · **Unique:** {analytics['unique_rows']:,} · **Duplicates:** {analytics['duplicates']:,} · "
+              f"**Exact CPU reference match:** {analytics['reference_match']} · **Parquet round trip equal:** {analytics['parquet_roundtrip_equal']}"),
+        bars("Revenue by region (synthetic units)", analytics["by_region"], "region"),
+        bars("Revenue by day (synthetic units)", sorted(analytics["by_day"], key=lambda item: item["day"]), "day"),
+    ])
     return
 
 
@@ -143,10 +206,7 @@ def _(mo):
 
 
 @app.cell
-def _(json, mo, prompt, run_llm):
-    import subprocess
-    import sys as _sys
-
+def _(json, mo, prompt, run_llm, subprocess, sys):
     mo.stop(not run_llm.value, mo.md("Press **Load model, answer, unload** to run the pinned model."))
     _script = r'''
 import json, sys, time
@@ -165,7 +225,7 @@ try:
 finally:
     engine.close()
 '''
-    done = subprocess.run([_sys.executable, "-I", "-c", _script, json.dumps({"prompt": prompt.value[:2000]})],
+    done = subprocess.run([sys.executable, "-I", "-c", _script, json.dumps({"prompt": prompt.value[:2000]})],
                           capture_output=True, text=True, timeout=900, env={"PATH": "/usr/bin:/bin", "HOME": "/tmp"})
     last = (done.stdout.strip().splitlines() or ["{}"])[-1]
     try:

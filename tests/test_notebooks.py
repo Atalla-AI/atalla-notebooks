@@ -491,12 +491,16 @@ def test_19_rejects_malformed_and_oversized_records(tmp_path):
     assert data["extra"]["same_binary"]["verdict"] == "NOT_RUN" and data["status"] != "PASS"
 
 
-def test_dashboard_notebook_installs_nothing_and_uses_the_canonical_suite():
+def test_dashboard_notebook_installs_only_on_request_and_uses_the_canonical_suite():
     text = DASHBOARD.read_text()
     compile(text, str(DASHBOARD), "exec")
     assert text.startswith("import marimo\n")
     assert "gpu_suite.run_suite" in text and "rapids.RapidsWorker" in text
-    assert "run_button" in text and "mo.stop(not run_gpu.value" in text   # nothing runs until pressed
-    for forbidden in ("pip install", "pip\", \"install", "shell=True", "os.system", "LD_LIBRARY_PATH", "hf_", "HF_TOKEN", "input("):
+    assert "not (run_gpu.value or autorun)" in text and "install_sdk.value or autorun" in text   # nothing runs until asked
+    assert "hashlib.sha256(_wheel.read_bytes()).hexdigest() != SDK_SHA256" in text and '"--no-deps"' in text
+    assert "molab_setup.start()" in text and 'disabled=get_state() != "READY"' in text           # one installer, gated run button
+    assert '_setup["state"] != "READY"' in text                                                  # and checked again at run time
+    assert "by_region" in text and "revenue_cents" not in text                                   # the report contract's field names
+    for forbidden in ("shell=True", "os.system", "LD_LIBRARY_PATH", "hf_", "HF_TOKEN", "input("):
         assert forbidden not in text, forbidden
     assert "IMPORTED_NOTEBOOK_EVIDENCE" in text and "LIVE_GPU_JOB" not in text

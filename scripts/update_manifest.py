@@ -50,8 +50,10 @@ PLAIN = {
     "24-molab-native-cuvs-gpu-validation": ("cpu+gpu-opt-in", "CPU_ONLY by default; GPU_VALIDATED only from a founder-run molab session with ENABLE_GPU and ALLOW_GPU_INSTALL", "never run on a GPU yet; fresh canonical plan, guarded cuVS install, exact-reference top-k"),
     "25-molab-gpu-dashboard": ("cpu+gpu-opt-in", "CPU_ONLY unless run in a molab GPU session; the report is IMPORTED_NOTEBOOK_EVIDENCE, never server evidence", "canonical atalla.engines.gpu_suite.run_suite in per-library worker processes; bounded charts; Studio-compatible atalla.gpu-analytics/1 export with SHA-256; optional pinned Qwen3.5-4B in its own process; installs nothing"),
     "26-pypi-to-studio-cloud-e2e": ("gpu-opt-in", "Runs only on a molab RTX PRO 6000 after its button; the report is IMPORTED_NOTEBOOK_EVIDENCE", "public PyPI atalla 0.1.0a18; synthetic support/sales project on cuDF/cuML/cuVS checked against plain Python; Qwen3.5-4B on the Atalla vLLM build; Studio connect cell"),
+    "27-persistent-gpu-data-engineering-assistant": ("gpu-opt-in", "Runs only on a molab RTX PRO 6000; its model and Studio steps wait for their buttons", "atalla 0.1.0a19 persistent session: data and Qwen3.5-4B stay resident; GPU figures checked against plain Python; run on 2026-12-19 with the released wheel"),
     "22-molab-compatibility-drift": ("cpu", "PASS expected (self-test synthetic; comparison needs your snapshots)", "snapshot drift incl. metadata changes at unchanged versions; re-evaluates saved plans"),
 }
+BUILDERS = {"27-persistent-gpu-data-engineering-assistant": "build_persistent_notebook.py"}
 PASTE = ["20-molab-environment-inventory", "21-molab-dependency-plan", "22-molab-compatibility-drift", "23-molab-native-cupy-gpu-validation", "24-molab-native-cuvs-gpu-validation"]
 
 
@@ -70,9 +72,9 @@ def build() -> dict:
     for name, (mode, expectation, note) in PLAIN.items():
         file = ROOT / f"{name}.py"
         notebooks.append({"file": file.name, "sha256": sha(file), "format": "marimo-app",
-                          "origin": "generated from notebook_src/ by scripts/build_marimo_notebooks.py", "immutable": False,
+                          "origin": f"generated from notebook_src/ by scripts/{BUILDERS.get(name, 'build_marimo_notebooks.py')}", "immutable": False,
                           "expected_mode": mode, "expected_status": expectation, "notes": note,
-                          "sdk_pin": SDK_PIN, "remaining_validation":
+                          **({} if name in BUILDERS else {"sdk_pin": SDK_PIN}), "remaining_validation":
                           "GPU path pending a founder-run molab session" if "gpu" in mode else "none beyond CI"})
     for name in PASTE:
         file = ROOT / "paste" / f"{name}.py"

@@ -320,6 +320,17 @@
       "remaining_validation": "GPU path pending a founder-run molab session"
     },
     {
+      "file": "27-persistent-gpu-data-engineering-assistant.py",
+      "sha256": "500f8b66f4da030d3e7d3d56704d8ac3ff3fe88bd4d1ebc82e1c13d5dc87fcf5",
+      "format": "marimo-app",
+      "origin": "generated from notebook_src/ by scripts/build_persistent_notebook.py",
+      "immutable": false,
+      "expected_mode": "gpu-opt-in",
+      "expected_status": "Runs only on a molab RTX PRO 6000; its model and Studio steps wait for their buttons",
+      "notes": "atalla 0.1.0a19 persistent session: data and Qwen3.5-4B stay resident; GPU figures checked against plain Python; run on 2026-12-19 with the released wheel",
+      "remaining_validation": "GPU path pending a founder-run molab session"
+    },
+    {
       "file": "22-molab-compatibility-drift.py",
       "sha256": "21e69ed43d928503f3ca6d612b32d1605965534850f77b28879ac301e5380a18",
       "format": "marimo-app",

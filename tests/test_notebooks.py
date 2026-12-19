@@ -55,8 +55,8 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 
 # --- layout and immutability --------------------------------------------------------------------
-def test_exactly_twenty_six_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(27)]
+def test_exactly_twenty_eight_numbered_notebooks():
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(28)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
@@ -71,7 +71,7 @@ def test_manifest_matches_current_marimo_notebooks():
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
     pasted = [n for n in MANIFEST["notebooks"] if n["format"] == "cell-paste-script"]
-    assert len(MANIFEST["notebooks"]) - len(pasted) == 27 and len(pasted) == 5
+    assert len(MANIFEST["notebooks"]) - len(pasted) == 28 and len(pasted) == 5
     for entry in pasted:
         assert sha(ROOT / entry["file"]) == entry["sha256"], "run scripts/update_manifest.py"
 
@@ -504,3 +504,14 @@ def test_dashboard_notebook_installs_only_on_request_and_uses_the_canonical_suit
     for forbidden in ("shell=True", "os.system", "LD_LIBRARY_PATH", "hf_", "HF_TOKEN", "input("):
         assert forbidden not in text, forbidden
     assert "IMPORTED_NOTEBOOK_EVIDENCE" in text and "LIVE_GPU_JOB" not in text
+
+
+def test_persistent_notebook_matches_its_cell_source_and_unloads_only_on_request():
+    source = (ROOT / "notebook_src" / "persistent_workspace_cells.py").read_text()
+    notebook = (ROOT / "27-persistent-gpu-data-engineering-assistant.py").read_text()
+    lines = [line.strip() for line in notebook.splitlines()]
+    missing = [line for line in source.splitlines() if line.strip() and line.strip() not in lines]
+    assert not missing, f"run scripts/build_persistent_notebook.py: {missing[:3]}"
+    for number, line in enumerate(source.splitlines()):
+        if "session.shutdown(" in line or "unload_model(" in line:
+            assert "stop_button" in source or "mo.ui.run_button" in source, f"line {number + 1} unloads without a button"

@@ -161,3 +161,13 @@ between requests (`atalla.session`). Before running it, install the SDK into the
 atalla-ai==0.1.0a19`) on a sandbox that has the Atalla vLLM build (see Notebook 26) and a READY RAPIDS overlay. The model loads from a button;
 rerunning cells reuses the session; nothing is unloaded except by the explicit shutdown cell. Edit `notebook_src/persistent_workspace_cells.py`
 (plain `# %%` cells, usable on their own) and rebuild with `scripts/build_persistent_notebook.py`. It was run with the released wheel on 2026-12-19.
+
+## Notebook 28: RAPIDS, Atalla AI and Qwen on one GPU, explained in Studio
+
+`28-rapids-qwen-studio-gpu-workspace.py` is a flat script of `# %%` cells (no `main()`): paste each block into its own molab cell.
+It needs molab Python 3.13, an RTX PRO 6000, `atalla==0.1.0a19`, a trusted RAPIDS overlay and the Atalla SM120 vLLM build.
+It keeps the synthetic data, a cuML classifier, cuVS indexes and Qwen3.5-4B resident, records the measured operations in a GPU table and
+index, and lets Atalla Studio's **GPU workspace → Ask** answer from them. Studio connect needs your own connect code.
+
+`archive/` (local only, not in git) holds marimo notebooks gathered from the rest of the workspace; `archive/INDEX.tsv` maps each
+original path and SHA-256 to the copy that was kept.

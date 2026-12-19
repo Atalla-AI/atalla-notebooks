@@ -396,6 +396,17 @@
       "notes": "ordinary '# %%' cells of the same notebook; no main function, guard or app.run",
       "sdk_pin": "9a25b8a539283ceabf4f3e20928159bd8f8100e6",
       "remaining_validation": "none beyond CI"
+    },
+    {
+      "file": "28-rapids-qwen-studio-gpu-workspace.py",
+      "sha256": "0d6b443ec8780170d8ace72b7dea06a0fe320d96c30dc2616ebfa1a550552382",
+      "format": "cell-paste-script",
+      "origin": "hand-written",
+      "immutable": false,
+      "expected_mode": "gpu-opt-in",
+      "expected_status": "Runs only on a molab RTX PRO 6000; Studio connect waits for its button",
+      "notes": "atalla 0.1.0a19: RAPIDS data and Qwen3.5-4B resident; measured operations indexed with cuVS for Studio Ask; run on 2026-12-20",
+      "remaining_validation": "owner's Studio connect"
     }
   ]
 }

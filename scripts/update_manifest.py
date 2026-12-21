@@ -87,6 +87,11 @@ def build() -> dict:
                       "expected_mode": "gpu-opt-in", "expected_status": "Runs only on a molab RTX PRO 6000; Studio connect waits for its button",
                       "notes": "atalla 0.1.0a20: RAPIDS data and Qwen3.5-4B resident; measured operations indexed with cuVS for Studio Ask; "
                                "run on 2026-12-20", "remaining_validation": "owner's Studio connect"})
+    file = ROOT / "29-connect-molab-to-studio.py"
+    notebooks.append({"file": file.name, "sha256": sha(file), "format": "cell-paste-script", "origin": "hand-written", "immutable": False,
+                      "expected_mode": "cpu", "expected_status": "Connects a molab notebook to Studio; needs a Connect code typed at run time",
+                      "notes": "no token in source; uses atalla.login when present, else cloud_worker; nothing uploaded",
+                      "new_test_status": "py_compile only (no execution on the laptop)", "remaining_validation": "founder's Studio connect"})
     # 09 replaced the failed historical notebook (ModuleNotFoundError: atalla)
     return {"schema": "atalla.notebook-manifest/1", "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
             "sdk": {"distribution": "atalla-ai", "repository": "Atalla-AI/atalla", "pin": SDK_PIN},

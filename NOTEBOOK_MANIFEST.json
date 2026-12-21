@@ -407,6 +407,18 @@
       "expected_status": "Runs only on a molab RTX PRO 6000; Studio connect waits for its button",
       "notes": "atalla 0.1.0a20: RAPIDS data and Qwen3.5-4B resident; measured operations indexed with cuVS for Studio Ask; run on 2026-12-20",
       "remaining_validation": "owner's Studio connect"
+    },
+    {
+      "file": "29-connect-molab-to-studio.py",
+      "sha256": "0d0b8b462faaec88088498745df15a3c00b71c81119fd3780fca740f8207d5d3",
+      "format": "cell-paste-script",
+      "origin": "hand-written",
+      "immutable": false,
+      "expected_mode": "cpu",
+      "expected_status": "Connects a molab notebook to Studio; needs a Connect code typed at run time",
+      "notes": "no token in source; uses atalla.login when present, else cloud_worker; nothing uploaded",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "founder's Studio connect"
     }
   ]
 }

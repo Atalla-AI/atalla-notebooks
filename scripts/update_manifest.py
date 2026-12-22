@@ -92,6 +92,11 @@ def build() -> dict:
                       "expected_mode": "cpu", "expected_status": "Connects a molab notebook to Studio; needs a Connect code typed at run time",
                       "notes": "no token in source; uses atalla.login when present, else cloud_worker; nothing uploaded",
                       "new_test_status": "py_compile only (no execution on the laptop)", "remaining_validation": "founder's Studio connect"})
+    file = ROOT / "30-rapids-qwen27b-data-engineering.py"
+    notebooks.append({"file": file.name, "sha256": sha(file), "format": "cell-paste-script", "origin": "hand-written", "immutable": False,
+                      "expected_mode": "gpu-opt-in", "expected_status": "Runs only on a molab RTX PRO 6000 with an SDK that lists Qwen3.5-27B-FP8; refuses otherwise",
+                      "notes": "Atalla SDK built-in vLLM + RAPIDS 26.12 + Qwen3.5-27B-FP8 (31 GB) resident beside the data; derived from notebook 28",
+                      "new_test_status": "py_compile only (no execution on the laptop)", "remaining_validation": "GPU run on the first SDK that lists the model"})
     # 09 replaced the failed historical notebook (ModuleNotFoundError: atalla)
     return {"schema": "atalla.notebook-manifest/1", "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
             "sdk": {"distribution": "atalla-ai", "repository": "Atalla-AI/atalla", "pin": SDK_PIN},

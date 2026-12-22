@@ -55,8 +55,8 @@ def load_prelude(tmp_path, monkeypatch, **env):
 
 
 # --- layout and immutability --------------------------------------------------------------------
-def test_exactly_thirty_numbered_notebooks():
-    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(30)]
+def test_exactly_thirty_one_numbered_notebooks():
+    assert [p.name[:2] for p in FILES] == [f"{i:02}" for i in range(31)]
 
 
 @pytest.mark.parametrize("path", LEGACY, ids=lambda p: p.stem)
@@ -71,7 +71,7 @@ def test_manifest_matches_current_marimo_notebooks():
         entry = next(n for n in MANIFEST["notebooks"] if n["file"] == path.name)
         assert sha(path) == entry["sha256"], "run scripts/update_manifest.py"
     pasted = [n for n in MANIFEST["notebooks"] if n["format"] == "cell-paste-script"]
-    assert len(MANIFEST["notebooks"]) - len(pasted) == 28 and len(pasted) == 7
+    assert len(MANIFEST["notebooks"]) - len(pasted) == 28 and len(pasted) == 8
     for entry in pasted:
         assert sha(ROOT / entry["file"]) == entry["sha256"], "run scripts/update_manifest.py"
 

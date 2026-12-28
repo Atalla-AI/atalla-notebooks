@@ -515,3 +515,21 @@ def test_persistent_notebook_matches_its_cell_source_and_unloads_only_on_request
     for number, line in enumerate(source.splitlines()):
         if "session.shutdown(" in line or "unload_model(" in line:
             assert "stop_button" in source or "mo.ui.run_button" in source, f"line {number + 1} unloads without a button"
+
+
+def test_notebook_31_default_evidence_has_no_rows_answer_names_or_paths(tmp_path):
+    """The default export is counts, ids, versions and hashes: sentinel content must never reach the file."""
+    source = (ROOT / "31-atalla-studio-workflow-run.py").read_text()
+    cell = source[source.index("# %% 09"):]
+    secret_row, secret_answer, secret_name = "SENTINEL_REGION_ZQ", "SENTINEL_ANSWER_QX", "customers_private_file.csv"
+    scope = {
+        "hashlib": hashlib, "json": json, "installed": lambda name: "0.0.0", "status": {"state": "READY", "model_loads": 1}, "model": "m", "EVIDENCE": tmp_path,
+        "measured": {"rows": [{"region": secret_row, "revenue_cents_sum": 1}]}, "answer": {"text": secret_answer},
+        "view": {"execution_id": "e", "run_id": "r", "workflow_id": "w", "state": "done", "objects": [{"id": "o1", "version": 2, "name": secret_name}],
+                 "steps": [{"node": "n", "op": "aggregate", "state": "done", "seconds": 0.1, "error": secret_answer}]},
+    }
+    exec(compile(cell, "nb31-cell09", "exec"), scope)
+    written = (tmp_path / "nb31-evidence.json").read_text()
+    assert not any(token in written for token in (secret_row, secret_answer, secret_name))
+    record = json.loads(written)
+    assert record["measured"]["row_count"] == 1 and record["answer"]["chars"] == len(secret_answer) and record["content_included"] is False

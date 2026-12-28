@@ -59,7 +59,8 @@ if NEEDS not in resident:
     regions = ["north", "south", "east", "west"]
     rows = [{"ticket_id": f"T{i:04d}", "region": regions[i % 4], "revenue_cents": 90_000 + i * 3_000} for i in range(100)]
     rows += [dict(r) for r in rows[:20]]                      # 20 exact duplicates, so the cleaning step has something to remove
-    source = EVIDENCE / "nb31_sales.csv"
+    source = session.root / "nb31" / "nb31_sales.csv"      # inside the session's own folder: the only place the session may read from by default
+    source.parent.mkdir(parents=True, exist_ok=True)
     with source.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -105,13 +106,23 @@ print("model answer:", (answer or {}).get("text") or "(no model answer: the resi
 again = runner.start(workflow, key=KEY, track="online", wait=True)
 print({"same_execution": again is execution, "run_id": again.run_id})
 
-# %% 09 — export a small evidence file: ids, versions, counts and the answer. No rows, no secrets, no paths
+# %% 09 — export a small evidence file: ids, versions, counts and hashes only. No rows, no answer text, no object names, no paths, no secrets
+EXPORT_CONTENT = False   # True adds the measured rows and the answer text to the file. Leave False when the file will be shared
+_canonical = lambda value: json.dumps(value, sort_keys=True, default=str).encode()
+_digest = lambda value: hashlib.sha256(_canonical(value)).hexdigest()
+_rows = (measured or {}).get("rows") or []
+_text = (answer or {}).get("text") or ""
 record = {
-    "schema": "atalla.nb31-evidence/1", "sdk": installed("atalla-ai"), "session_state": status.get("state"), "model": model, "model_loads": status.get("model_loads"),
-    "execution": {k: view[k] for k in ("execution_id", "run_id", "workflow_id", "state")}, "objects": view["objects"],
+    "schema": "atalla.nb31-evidence/2", "sdk": installed("atalla-ai"), "session_state": status.get("state"), "model": model, "model_loads": status.get("model_loads"),
+    "execution": {k: view[k] for k in ("execution_id", "run_id", "workflow_id", "state")},
+    "objects": [{"id": o.get("id"), "version": o.get("version"), "name_sha256": _digest(o.get("name"))} for o in view["objects"]],
     "steps": [{k: s.get(k) for k in ("node", "op", "state", "seconds")} for s in view["steps"]],
-    "measured_rows": (measured or {}).get("rows"), "answer": (answer or {}).get("text"),
+    "measured": {"row_count": len(_rows), "rows_sha256": _digest(_rows)},
+    "answer": {"chars": len(_text), "sha256": hashlib.sha256(_text.encode()).hexdigest(), "present": bool(_text)},
+    "content_included": EXPORT_CONTENT,
     "label": "SOURCE_RUN_BY_OWNER: this file is evidence only after you ran the notebook on your own GPU session",
 }
+if EXPORT_CONTENT:
+    record["content"] = {"measured_rows": _rows, "answer": _text}
 (EVIDENCE / "nb31-evidence.json").write_text(json.dumps(record, indent=1, default=str))
-print("wrote nb31-evidence.json")
+print("wrote nb31-evidence.json", "(with content)" if EXPORT_CONTENT else "(counts, ids and hashes only)")

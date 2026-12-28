@@ -431,6 +431,18 @@
       "notes": "Atalla SDK built-in vLLM + RAPIDS 26.12 + Qwen3.5-27B-FP8 (31 GB) resident beside the data; derived from notebook 28",
       "new_test_status": "py_compile only (no execution on the laptop)",
       "remaining_validation": "GPU run on the first SDK that lists the model"
+    },
+    {
+      "file": "31-atalla-studio-workflow-run.py",
+      "sha256": "f1cb788f8b88d4b4f821847347a42606ae594bb9f9616d2cc30458ba3b10d3f9",
+      "format": "cell-paste-script",
+      "origin": "hand-written",
+      "immutable": false,
+      "expected_mode": "gpu-opt-in",
+      "expected_status": "Attaches to an existing GPU session; refuses when there is none or the SDK has no workflow runner",
+      "notes": "one typed workflow run by the SDK's WorkflowRunner, tracked online, narrated by the resident model; no transport code; creates nothing unless ALLOW_SYNTHETIC_FIXTURE",
+      "new_test_status": "py_compile only (no execution on the laptop)",
+      "remaining_validation": "the owner's run on a GPU session with an SDK release that has the runner"
     }
   ]
 }

@@ -97,6 +97,11 @@ def build() -> dict:
                       "expected_mode": "gpu-opt-in", "expected_status": "Runs only on a molab RTX PRO 6000 with an SDK that lists Qwen3.5-27B-FP8; refuses otherwise",
                       "notes": "Atalla SDK built-in vLLM + RAPIDS 26.12 + Qwen3.5-27B-FP8 (31 GB) resident beside the data; derived from notebook 28",
                       "new_test_status": "py_compile only (no execution on the laptop)", "remaining_validation": "GPU run on the first SDK that lists the model"})
+    file = ROOT / "31-atalla-studio-workflow-run.py"
+    notebooks.append({"file": file.name, "sha256": sha(file), "format": "cell-paste-script", "origin": "hand-written", "immutable": False,
+                      "expected_mode": "gpu-opt-in", "expected_status": "Attaches to an existing GPU session; refuses when there is none or the SDK has no workflow runner",
+                      "notes": "one typed workflow run by the SDK's WorkflowRunner, tracked online, narrated by the resident model; no transport code; creates nothing unless ALLOW_SYNTHETIC_FIXTURE",
+                      "new_test_status": "py_compile only (no execution on the laptop)", "remaining_validation": "the owner's run on a GPU session with an SDK release that has the runner"})
     # 09 replaced the failed historical notebook (ModuleNotFoundError: atalla)
     return {"schema": "atalla.notebook-manifest/1", "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
             "sdk": {"distribution": "atalla-ai", "repository": "Atalla-AI/atalla", "pin": SDK_PIN},

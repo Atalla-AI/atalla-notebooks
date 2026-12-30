@@ -89,7 +89,7 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     EVIDENCE_SCHEMA = "atalla.notebook-evidence/1"
     SDK_DISTRIBUTION = "atalla-ai"
     SDK_REPOSITORY_URL = "https://github.com/Atalla-AI/atalla"
-    SDK_PIN = "9a25b8a539283ceabf4f3e20928159bd8f8100e6"  # immutable commit this notebook set was validated against
+    SDK_PIN = "75889d2f090303776c32d8e47b58160a13725b32"  # immutable commit this notebook set was validated against
     SDK_MIN_VERSION = "0.1.0a1"
     STATUSES = (
         "PASS", "CPU_ONLY", "GPU_VALIDATED", "DEPENDENCY_BLOCKED", "GPU_UNAVAILABLE", "FAILED",
@@ -1184,27 +1184,27 @@ def _(Path, base64, datetime, hashlib, importlib, inspect, json, os, platform, r
     # pins. Both were produced by the release workflow; neither is read from the network or from the installed package.
     RELEASE_PIN = json.loads(r'''{
      "descriptor": {
-      "commit": "9a25b8a539283ceabf4f3e20928159bd8f8100e6",
+      "commit": "75889d2f090303776c32d8e47b58160a13725b32",
       "manifest": {
        "filename": "release-manifest.json",
-       "sha256": "d2ff26f127d30c8bf72449e8b932fc37659a4cb0665f9771725e02e2e4bccb50",
-       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.15/release-manifest.json"
+       "sha256": "410240fabc34e7110cec3db35e969716bf92e54dc14946cdf528a1104a3302e1",
+       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.22/release-manifest.json"
       },
       "package": "atalla-ai",
       "repository": "Atalla-AI/atalla",
       "schema": "atalla.release-descriptor/1",
-      "tag": "v0.1.0-alpha.15",
-      "version": "0.1.0a15",
+      "tag": "v0.1.0-alpha.22",
+      "version": "0.1.0a22",
       "wheel": {
-       "filename": "atalla_ai-0.1.0a15-py3-none-any.whl",
-       "record_sha256": "93e870cc13a35ed08628c3ae417ee7e6b8f3afb76beb8f861264dd76506869a0",
-       "rows_sha256": "c36c4a57273b85379df911939d95b69270dc9abfed12e824e6cec06fe26f410f",
-       "sha256": "82ae943aef6f6f4a5eb7e8fd5999b9d7dbf223bdbf8b16f602ededb27a20fc54",
-       "size": 208267,
-       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.15/atalla_ai-0.1.0a15-py3-none-any.whl"
+       "filename": "atalla_ai-0.1.0a22-py3-none-any.whl",
+       "record_sha256": "e7a59a3224d3c9be75d87f1e366ed5c741737db831552bd49baf6aea999b754a",
+       "rows_sha256": "cecb926f173923e19a6874c3b75372f49d2a538178d3664e0ca4e086f89f9933",
+       "sha256": "d9c5e1c1df9e39ab8c8dd642daaa74959c3b8ac1cb3ef3160e930bda510bbc17",
+       "size": 322485,
+       "url": "https://github.com/Atalla-AI/atalla/releases/download/v0.1.0-alpha.22/atalla_ai-0.1.0a22-py3-none-any.whl"
       }
      },
-     "manifest_text": "{\n \"assets\": [\n  {\n   \"filename\": \"atalla_ai-0.1.0a15-py3-none-any.whl\",\n   \"sha256\": \"82ae943aef6f6f4a5eb7e8fd5999b9d7dbf223bdbf8b16f602ededb27a20fc54\",\n   \"size\": 208267\n  },\n  {\n   \"filename\": \"atalla_ai-0.1.0a15.tar.gz\",\n   \"sha256\": \"79c1db65612aeff68e42fab9892a505e1c953d0b653a71c56834a40ea662c438\",\n   \"size\": 277191\n  },\n  {\n   \"filename\": \"release-validation.json\",\n   \"sha256\": \"ed6c4feaa76d2ce88e33d65946423ffddc7c3b3b5cea4f9c41d9b9d7ef259960\",\n   \"size\": 401\n  },\n  {\n   \"filename\": \"compatibility-profiles.json\",\n   \"sha256\": \"79019f24356cba043f2a3524a1fb6eb68f683907882ac313f9cfcf05b6cbe5f5\",\n   \"size\": 11079\n  }\n ],\n \"attestation\": {\n  \"subject\": \"wheel and sdist\",\n  \"verify\": \"gh attestation verify <file> --repo Atalla-AI/atalla\"\n },\n \"build\": {\n  \"pure_python\": true,\n  \"run_id\": \"50158759673\",\n  \"runner\": \"ubuntu-24.04\",\n  \"workflow\": \"release\"\n },\n \"commit\": \"9a25b8a539283ceabf4f3e20928159bd8f8100e6\",\n \"hash_scope\": \"assets above; this file, SHA256SUMS and release-descriptor.json are not listed here (no circular hashes)\",\n \"package\": \"atalla-ai\",\n \"python\": \"3.13\",\n \"repository\": \"Atalla-AI/atalla\",\n \"schema\": \"atalla.release-manifest/1\",\n \"scope\": {\n  \"cpu_alpha\": true,\n  \"gpu_validated\": false,\n  \"stable\": false,\n  \"statement\": \"CPU alpha. No GPU validation of any profile. Full RAPIDS compatibility with molab is blocked or unknown. No GPU dependency is installed.\"\n },\n \"tag\": \"v0.1.0-alpha.15\",\n \"version\": \"0.1.0a15\"\n}\n"
+     "manifest_text": "{\n \"assets\": [\n  {\n   \"filename\": \"atalla_ai-0.1.0a22-py3-none-any.whl\",\n   \"sha256\": \"d9c5e1c1df9e39ab8c8dd642daaa74959c3b8ac1cb3ef3160e930bda510bbc17\",\n   \"size\": 322485\n  },\n  {\n   \"filename\": \"atalla_ai-0.1.0a22.tar.gz\",\n   \"sha256\": \"11bacec68555f7a368163f3818e6abc6f726b00db4f9299c748575789b627b04\",\n   \"size\": 443082\n  },\n  {\n   \"filename\": \"release-validation.json\",\n   \"sha256\": \"ebb410addbb2757b9e34542240b65848c069ea73d5f3c49bdb320622c0a50e6b\",\n   \"size\": 422\n  },\n  {\n   \"filename\": \"compatibility-profiles.json\",\n   \"sha256\": \"79019f24356cba043f2a3524a1fb6eb68f683907882ac313f9cfcf05b6cbe5f5\",\n   \"size\": 11079\n  }\n ],\n \"attestation\": {\n  \"subject\": \"wheel and sdist\",\n  \"verify\": \"gh attestation verify <file> --repo Atalla-AI/atalla\"\n },\n \"build\": {\n  \"pure_python\": true,\n  \"run_id\": \"52660107240\",\n  \"runner\": \"ubuntu-24.04\",\n  \"workflow\": \"release\"\n },\n \"commit\": \"75889d2f090303776c32d8e47b58160a13725b32\",\n \"hash_scope\": \"assets above; this file, SHA256SUMS and release-descriptor.json are not listed here (no circular hashes)\",\n \"package\": \"atalla-ai\",\n \"python\": \"3.13\",\n \"repository\": \"Atalla-AI/atalla\",\n \"schema\": \"atalla.release-manifest/1\",\n \"scope\": {\n  \"cpu_alpha\": true,\n  \"gpu_validated\": false,\n  \"stable\": false,\n  \"statement\": \"CPU alpha. No GPU validation of any profile. Full RAPIDS compatibility with molab is blocked or unknown. No GPU dependency is installed.\"\n },\n \"tag\": \"v0.1.0-alpha.22\",\n \"version\": \"0.1.0a22\"\n}\n"
     }''')
 
 

@@ -1,4 +1,5 @@
 __pycache__/
+# marimo's per-notebook session cache (cell outputs of local runs); the notebooks themselves are the .py files and are all tracked
 __marimo__/
 .pytest_cache/
 *.zip

@@ -126,6 +126,14 @@ molab-native profile.
 
     python3.13 -m pytest -q tests          # needs pytest; SDK-dependent tests skip without atalla-ai
 
+The SDK tests need exactly the pinned SDK (`notebook_src/pins.json`, currently 0.1.0a22) and no other copy of it. A second `atalla-ai` anywhere on the
+path (for example a user-site install in `~/.local/lib/python3.13/site-packages`) is reported as `SDK_DUPLICATE_DISTRIBUTIONS` and makes about 30 tests
+fail. Run them with the user site switched off and the pinned wheel installed:
+
+    PYTHONNOUSERSITE=1 PYTHONPATH=<folder with the pinned atalla-ai installed via pip --target> python3.13 -m pytest -q tests
+
+(`pip list | grep atalla` shows a stray copy.) CI installs the pinned wheel into a clean runner, so it is not affected.
+
 00–08 are checked byte-for-byte; 09–15 are checked statically and executed in fresh interpreters. Nothing
 here runs a GPU operation or installs a package. `marimo check` is not used on 09–15 (wrong format).
 

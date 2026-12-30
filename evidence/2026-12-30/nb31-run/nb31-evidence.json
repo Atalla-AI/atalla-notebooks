@@ -1,0 +1,57 @@
+{
+ "schema": "atalla.nb31-evidence/2",
+ "sdk": "0.1.0a22",
+ "session_state": "READY",
+ "model": "Qwen/Qwen3.5-27B-FP8",
+ "model_loads": 1,
+ "execution": {
+  "execution_id": "696b38387505040b",
+  "run_id": "696b38387505040b",
+  "workflow_id": "nb31-revenue-by-region",
+  "state": "succeeded"
+ },
+ "objects": [
+  {
+   "id": "d1-2",
+   "version": 1,
+   "name_sha256": "<redacted>"
+  },
+  {
+   "id": "d1-15",
+   "version": 1,
+   "name_sha256": "<redacted>"
+  }
+ ],
+ "steps": [
+  {
+   "node": "load",
+   "op": "load",
+   "state": "done",
+   "seconds": 0.0013
+  },
+  {
+   "node": "by_region",
+   "op": "aggregate",
+   "state": "done",
+   "seconds": 0.1117
+  },
+  {
+   "node": "explain",
+   "op": "qwen_narrate",
+   "state": "done",
+   "seconds": 2.4788
+  }
+ ],
+ "measured": {
+  "row_count": 6,
+  "rows_sha256": "<redacted>"
+ },
+ "answer": {
+  "chars": 150,
+  "sha256": "<redacted>",
+  "present": true
+ },
+ "content_included": false,
+ "label": "SOURCE_RUN_BY_OWNER: this file is evidence only after you ran the notebook on your own GPU session"
+}
+
